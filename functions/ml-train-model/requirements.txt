@@ -1,0 +1,10 @@
+functions-framework==3.10.2
+google-cloud-bigquery==3.47.0
+google-cloud-bigquery-storage==2.43.0
+google-cloud-storage==3.17.2
+pandas==3.1.1
+numpy==2.5.5
+pyarrow==26.0.1
+db-dtypes==1.9.0
+scikit-learn==1.9.1
+joblib==1.6.0

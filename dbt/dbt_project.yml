@@ -14,3 +14,5 @@ models:
       +materialized: view
     marts:
       +materialized: table
+    ai_datasets:
+      +materialized: table
