@@ -36,7 +36,7 @@ dbt_dag = DbtDag(
         dbt_executable_path=DBT_EXECUTABLE_PATH,
     ),
     render_config=RenderConfig(
-        test_behavior=TestBehavior.AFTER_ALL,
+        test_behavior=TestBehavior.AFTER_EACH,
     ),
     operator_args={
         "append_env": True,
