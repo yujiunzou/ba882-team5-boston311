@@ -37,6 +37,7 @@ dbt_dag = DbtDag(
     ),
     render_config=RenderConfig(
         test_behavior=TestBehavior.AFTER_EACH,
+        should_detach_multiple_parents_tests=True,
     ),
     operator_args={
         "append_env": True,
