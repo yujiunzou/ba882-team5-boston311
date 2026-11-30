@@ -55,6 +55,11 @@ seeds:
         data_tests:
           - unique
           - not_null
+      - name: source_system
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['legacy', 'new']
       - name: service_category
         data_tests:
           - not_null

@@ -254,3 +254,31 @@ new:Displacement Emergency,new,Displacement Emergency,General & Other,
 new:Moving Permits,new,Moving Permits,Parking & Vehicles,
 new:Snow Plowing,new,Snow Plowing,Snow & Ice,
 new:News Boxes,new,News Boxes,Streets & Sidewalks,
+new:Rat Activity,new,Rat Activity,Environmental & Health Inspections,matches legacy Rodent Activity
+new:Unsatisfactory Living Conditions,new,Unsatisfactory Living Conditions,Housing & Building,same name as legacy type
+new:No Building Permit or Violation of Permit,new,No Building Permit or Violation of Permit,Housing & Building,matches legacy Work w/out Permit and Exceeding Terms of Permit
+new:Building Maintenance Violations,new,Building Maintenance Violations,Housing & Building,matches legacy Maintenance Complaint - Residential
+new:Pest Infestation - Residential,new,Pest Infestation - Residential,Housing & Building,same name as legacy type
+new:Building Contractor Complaint,new,Building Contractor Complaint,Housing & Building,team ISD Building (63/64); matches legacy Contractors Complaint (reason Building)
+new:Insufficient Heat,new,Insufficient Heat,Housing & Building,matches legacy Heat - Excessive Insufficient
+new:Unsanitary Conditions at Establishment,new,Unsanitary Conditions at Establishment,Environmental & Health Inspections,matches legacy Unsanitary Conditions - Establishment
+new:Unsafe Structure,new,Unsafe Structure,Housing & Building,matches legacy Unsafe Dangerous Conditions
+new:Abandoned Bicycles,new,Abandoned Bicycles,Parking & Vehicles,matches legacy Abandoned Bicycle
+new:ISD Emergency Response,new,ISD Emergency Response,Housing & Building,team ISD Building/ISD; no legacy match
+new:Food Alert Unconfirmed,new,Food Alert Unconfirmed,Environmental & Health Inspections,matches legacy Food Alert - Unconfirmed
+new:Bicycle Racks / Bicycle Parking,new,Bicycle Racks / Bicycle Parking,Streets & Sidewalks,team Boston Bikes; matches legacy Bicycle Issues (reason Boston Bikes)
+"new:Unsatisfactory Utilities - (Electrical, Plumbing) - Residential",new,"Unsatisfactory Utilities - (Electrical, Plumbing) - Residential",Housing & Building,matches legacy Unsatisfactory Utilities - Electrical Plumbing
+new:ISD Other,new,ISD Other,General & Other,team ISD Call Center; intake/redirect bucket like ISD Notification and Follow-Up
+new:Adjoining Property Construction,new,Adjoining Property Construction,Housing & Building,matches legacy Protection of Adjoining Property
+new:Bluebikes,new,Bluebikes,Streets & Sidewalks,team Boston Bikes; same team as legacy Bicycle Issues
+new:Illegal Work at a Legal Auto Body Shop,new,Illegal Work at a Legal Auto Body Shop,Environmental & Health Inspections,matches legacy Illegal Auto Body Shop
+"new:No Utilities (Electrical, Gas, Water)",new,"No Utilities (Electrical, Gas, Water)",Housing & Building,matches legacy No Utilities Residential - Water/Electricity/Gas
+new:Exterior Complaint - Residential,new,Exterior Complaint - Residential,Housing & Building,team ISD Housing
+new:Illegal Use and Occupancy of Property,new,Illegal Use and Occupancy of Property,Housing & Building,matches legacy Illegal Occupancy
+new:Short Term Rental,new,Short Term Rental,Housing & Building,same name as legacy type
+new:Illegal Rooming House,new,Illegal Rooming House,Housing & Building,same name as legacy type
+new:Overflowing or Un-kept Dumpster,new,Overflowing or Un-kept Dumpster,Environmental & Health Inspections,same name as legacy type
+new:Sewage/Septic Back-Up,new,Sewage/Septic Back-Up,Housing & Building,same name as legacy type
+new:Cross Metering,new,Cross Metering,Housing & Building,matches legacy Cross Metering - Sub-Metering
+new:Overcrowding,new,Overcrowding,Housing & Building,same name as legacy type
+new:Smoke / Carbon Monoxide Detector,new,Smoke / Carbon Monoxide Detector,Housing & Building,team ISD Housing; matches legacy Carbon Monoxide (reason Housing)
