@@ -26,7 +26,8 @@ TABLES = {
 EXPECTED_COUNTS = {
     "dataset": 6,
     "training_run": 28,
-    "model": 2,
+    # Two existing candidate rows plus the idempotent model definition row.
+    "model": 3,
 }
 
 client = bigquery.Client(
