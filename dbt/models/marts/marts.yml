@@ -32,6 +32,10 @@ models:
           - accepted_values:
               arguments:
                 values: ['legacy', 'new']
+      - name: service_type_std
+        description: Standardized service type across legacy and new systems (see dim_service_type).
+        data_tests:
+          - not_null
 
   - name: dim_service_type
     description: One row per (source_system, service_type).
@@ -57,6 +61,13 @@ models:
                 values: ["Animals", "Code Enforcement", "Environmental & Health Inspections", "General & Other", "Graffiti", "Housing & Building", "Needles & Encampments", "Noise", "Parking & Vehicles", "Parks & Cemeteries", "Signs, Signals & Markings", "Snow & Ice", "Street Cleaning & Litter", "Street Lights", "Streets & Sidewalks", "Trash & Recycling", "Trees", "Water & Sewer", "(unknown)"]
               config:
                 severity: warn
+      - name: service_type_std
+        description: >
+          Standardized service type from the service_type_map seed. Equivalent legacy and
+          new-system types share the new-system name (e.g. legacy Street Light Outages and new
+          Street Light Outage are both Street Light Outage); other types keep their own name.
+        data_tests:
+          - not_null
 
   - name: dim_department
     description: One row per readable department name; source_department_values lists the original values mapped to it.

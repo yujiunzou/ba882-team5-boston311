@@ -49,6 +49,7 @@ seeds:
         source_system: string
         service_type: string
         service_category: string
+        service_type_std: string
         notes: string
     columns:
       - name: service_type_key
@@ -61,5 +62,8 @@ seeds:
               arguments:
                 values: ['legacy', 'new']
       - name: service_category
+        data_tests:
+          - not_null
+      - name: service_type_std
         data_tests:
           - not_null

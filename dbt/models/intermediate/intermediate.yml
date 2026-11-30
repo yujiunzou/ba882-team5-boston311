@@ -46,3 +46,10 @@ models:
         description: >
           Closed: closed_at > target_close_at. Open: now > target_close_at, only when
           is_status_current. NULL when there is no target or the status is not current.
+      - name: service_type_std
+        description: >
+          Standardized service type from the service_type_map seed. Equivalent legacy and
+          new-system types share the new-system name; other types keep their own name.
+          Falls back to service_type when a type has no seed row.
+        data_tests:
+          - not_null
