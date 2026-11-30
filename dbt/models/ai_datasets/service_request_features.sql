@@ -44,6 +44,10 @@ features as (
         coalesce(service_type, '(unknown)')
             as service_type,
 
+        -- standardized type across legacy and new systems (service_type_map seed, PR #21)
+        coalesce(service_type_std, '(unknown)')
+            as service_type_std,
+
         coalesce(service_category, 'Unmapped')
             as service_category,
 

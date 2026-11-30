@@ -52,6 +52,13 @@ models:
                 values: [0, 1]
                 quote: false
 
+      - name: service_type_std
+        description: >
+          Standardized service type from the service_type_map seed (PR #21).
+          Legacy types that are the same request as a new-system type use its name.
+        data_tests:
+          - not_null
+
       - name: overdue_label
         description: >
           1 for overdue, 0 for on time,
