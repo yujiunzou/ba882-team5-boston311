@@ -256,10 +256,15 @@ def load_data():
     started = time.perf_counter()
 
     job = client.query(build_query())
-    rows = job.result(page_size=50000)
 
-    # pyarrow is not installed in Cloud Shell, so rows are read as dicts.
-    dataframe = pd.DataFrame([dict(row.items()) for row in rows])
+    try:
+        # Fast path: BigQuery Storage API (needs pyarrow, db-dtypes,
+        # google-cloud-bigquery-storage; e.g. the /tmp/ml-venv environment).
+        dataframe = job.to_dataframe(create_bqstorage_client=True)
+    except ImportError:
+        # Fallback without those packages: slow row-by-row download.
+        rows = job.result(page_size=50000)
+        dataframe = pd.DataFrame([dict(row.items()) for row in rows])
 
     print(
         f"Loaded {len(dataframe):,} rows in "
