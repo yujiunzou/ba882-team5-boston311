@@ -5,5 +5,6 @@ select distinct
     concat(source_system, ':', coalesce(service_type, '(unknown)')) as service_type_key,
     source_system,
     coalesce(service_type, '(unknown)')                             as service_type,
-    service_category
+    service_category,
+    service_type_std
 from {{ ref('int_service_requests_unified') }}

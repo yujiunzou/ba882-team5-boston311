@@ -114,7 +114,9 @@ select
     -- shared, coarser neighborhood level that both systems can be compared at
     coalesce(nm.neighborhood_group, combined.neighborhood, '(unknown)') as neighborhood_group,
     -- shared category so legacy and new-system types can be compared (service_type_map seed)
-    coalesce(st.service_category, 'Unmapped') as service_category
+    coalesce(st.service_category, 'Unmapped') as service_category,
+    -- shared type name across systems (service_type_map seed); falls back to the original type
+    coalesce(st.service_type_std, combined.service_type, '(unknown)') as service_type_std
 from combined
 left join {{ ref('department_map') }} as dm
     on dm.source_system = combined.source_system and dm.department = combined.department
