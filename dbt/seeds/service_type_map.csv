@@ -63,7 +63,7 @@ legacy:Unsanitary Conditions - Food,legacy,Unsanitary Conditions - Food,Environm
 legacy:Food Alert - Confirmed,legacy,Food Alert - Confirmed,Environmental & Health Inspections,Food Alert - Confirmed,from city reason: Health
 legacy:Food Alert - Unconfirmed,legacy,Food Alert - Unconfirmed,Environmental & Health Inspections,Food Alert Unconfirmed,from city reason: Health; std: same request as new-system Food Alert Unconfirmed
 legacy:Unsanitary Conditions - Employees,legacy,Unsanitary Conditions - Employees,Environmental & Health Inspections,Unsanitary Conditions - Employees,from city reason: Health
-legacy:Fire in Food Establishment,legacy,Fire in Food Establishment,Environmental & Health Inspections,Fire in Food Establishment,from city reason: Health
+legacy:Fire in Food Establishment,legacy,Fire in Food Establishment,Environmental & Health Inspections,Fire or Flood in Food Establishment,from city reason: Health; std: same request as new-system Fire or Flood in Food Establishment
 legacy:No Utilities - Food Establishment - Water,legacy,No Utilities - Food Establishment - Water,Environmental & Health Inspections,No Utilities - Food Establishment - Water,from city reason: Health
 legacy:No Utilities - Food Establishment - Sewer,legacy,No Utilities - Food Establishment - Sewer,Environmental & Health Inspections,No Utilities - Food Establishment - Sewer,from city reason: Health
 legacy:No Utilities - Food Establishment - Flood,legacy,No Utilities - Food Establishment - Flood,Environmental & Health Inspections,No Utilities - Food Establishment - Flood,from city reason: Health
@@ -282,3 +282,4 @@ new:Sewage/Septic Back-Up,new,Sewage/Septic Back-Up,Housing & Building,Sewage/Se
 new:Cross Metering,new,Cross Metering,Housing & Building,Cross Metering,matches legacy Cross Metering - Sub-Metering
 new:Overcrowding,new,Overcrowding,Housing & Building,Overcrowding,same name as legacy type
 new:Smoke / Carbon Monoxide Detector,new,Smoke / Carbon Monoxide Detector,Housing & Building,Smoke / Carbon Monoxide Detector,team ISD Housing; category follows legacy Carbon Monoxide (reason Housing) (not the same type)
+new:Fire or Flood in Food Establishment,new,Fire or Flood in Food Establishment,Environmental & Health Inspections,Fire or Flood in Food Establishment,matches legacy Fire in Food Establishment (new type also covers floods)
