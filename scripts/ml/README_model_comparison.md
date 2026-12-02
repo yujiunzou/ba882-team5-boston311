@@ -146,3 +146,94 @@ deployment complexity, and independent validation.
 
 No production Cloud Function changes were made
 during these experiments.
+
+## 10. Time-Based Threshold Tuning
+
+Thresholds were selected using July-September predictions
+and evaluated on October-November cases (17,925 cases).
+
+| Model | Original F1 | Tuned Threshold | Tuned F1 |
+|---|---:|---:|---:|
+| GB Monthly | 0.3179 | 0.450 | 0.3179 |
+| CatBoost V1 Monthly | 0.3683 | 0.550 | 0.4294 |
+| CatBoost Weighted Monthly | 0.3726 | 0.525 | 0.3851 |
+
+A second experiment selected thresholds using
+July-October and evaluated on November (8,300 cases).
+
+| Model | Original F1 | Rolling Threshold | Rolling F1 |
+|---|---:|---:|---:|
+| CatBoost V1 | 0.3790 | 0.575 | 0.3501 |
+| CatBoost Weighted | 0.3714 | 0.600 | 0.3767 |
+
+Findings:
+- Threshold tuning improved CatBoost V1's pooled
+  October-November F1, mainly through October.
+- The tuned CatBoost V1 threshold reduced November F1.
+- Rolling calibration showed inconsistent benefits.
+- Threshold selection should not use future test labels.
+- Historical label availability and deadline revisions
+  still need point-in-time validation.
+
+Recommendation:
+Keep threshold calibration as an experimental finding.
+Do not deploy dynamic thresholds without further
+independent time-based validation.
+
+## 11. Top-K Risk Prioritization
+
+We evaluated three monthly retrained models for
+risk-based case prioritization:
+
+- Gradient Boosting Monthly
+- CatBoost V1 Monthly
+- CatBoost Weighted Monthly
+
+Cases were ranked by predicted probability within
+each month. The top 5%, 10%, and 20% were selected
+independently for July-November.
+
+All three models used the same 37,385 evaluation cases.
+
+### Overall Top-K Results
+
+| Metric | GB Monthly | CatBoost V1 | CatBoost Weighted |
+|---|---:|---:|---:|
+| Precision@5% | 56.28% | 51.26% | 50.61% |
+| Precision@10% | 42.01% | 46.15% | 45.96% |
+| Precision@20% | 32.43% | 36.52% | 34.07% |
+| Recall@20% | 51.63% | 58.14% | 54.25% |
+| Lift@10% | 3.34x | 3.67x | 3.66x |
+
+### Key Findings
+
+- Gradient Boosting performed best at Top 5%.
+- CatBoost V1 achieved the best pooled
+  Precision@10%, Precision@20%, and Recall@20%.
+- At Top 10%, CatBoost V1 identified 1,726
+  overdue cases among 3,740 selected cases,
+  compared with 1,571 for Gradient Boosting.
+- CatBoost Weighted had the highest overall F1,
+  but CatBoost V1 performed better for the
+  Top 10% and Top 20% prioritization objectives.
+- Model selection should consider the operational
+  review capacity, not just classification F1.
+
+### Reproducibility
+
+Run:
+
+    python scripts/ml/topk_model_evaluation.py
+
+Results:
+- results/topk_overall_comparison.csv
+- results/topk_monthly_comparison.csv
+
+### Limitations
+
+Evaluation includes cases closed by specified
+cutoffs rather than all cases at opening time.
+
+Results represent historical ranking performance
+on the evaluated cohort, not proven prospective
+operational performance.
