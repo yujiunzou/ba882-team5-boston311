@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!app.py
+!services/
+!services/*.py
+!views/
+!views/*.py
+!.streamlit/
+!.streamlit/config.toml
