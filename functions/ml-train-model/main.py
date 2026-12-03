@@ -14,6 +14,15 @@ from uuid import uuid4
 
 import functions_framework
 import joblib
+from catboost import CatBoostClassifier
+from catboost_preprocessing import CatBoostPreprocessor
+from metadata import SPLIT_DEFINITION
+from training_window import (
+    get_split_definition,
+    RECENT_TRAINING_START,
+    WINDOW_FIELDS,
+    validate_training_window,
+)
 
 from google.cloud import bigquery, bigquery_storage, storage
 
@@ -96,7 +105,14 @@ GB_DEFAULT_HYPERPARAMETERS = {
     "subsample": 1.0,
 }
 
+CATBOOST_DEFAULT_HYPERPARAMETERS = {
+    "iterations": 300,
+    "depth": 6,
+    "learning_rate": 0.05,
+}
+
 SUPPORTED_MODELS = {
+    "catboost",
     "logistic_regression",
     "random_forest",
     "gradient_boosting",
@@ -116,6 +132,47 @@ def validate_hyperparameters(model_type, parameters):
 
     if not isinstance(parameters, dict):
         raise ValueError("hyperparameters must be an object")
+
+    if model_type == "catboost":
+
+        unknown = (
+            set(parameters) - set(CATBOOST_DEFAULT_HYPERPARAMETERS)
+        )
+
+        if unknown:
+            raise ValueError(
+                f"Unsupported hyperparameters: {sorted(unknown)}"
+            )
+
+        validated = {
+            **CATBOOST_DEFAULT_HYPERPARAMETERS,
+            **parameters,
+        }
+
+        for name, lower, upper in [
+            ("iterations", 50, 1000),
+            ("depth", 2, 10),
+        ]:
+            value = validated[name]
+
+            if type(value) is not int or not lower <= value <= upper:
+                raise ValueError(
+                    f"Invalid hyperparameter: {name}"
+                )
+
+        rate = validated["learning_rate"]
+
+        if (
+            type(rate) not in (int, float)
+            or not 0.01 <= rate <= 0.3
+        ):
+            raise ValueError(
+                "Invalid hyperparameter: learning_rate"
+            )
+
+        validated["learning_rate"] = float(rate)
+
+        return validated
 
     if model_type != "gradient_boosting":
 
@@ -249,6 +306,11 @@ def validate_config(config):
             "Feature table does not match feature_set"
         )
 
+    if config["model_type"] == "catboost" and feature_set != "v1":
+        raise ValueError(
+            "CatBoost currently supports only feature set v1"
+        )
+
     config["feature_columns"] = FEATURE_SETS[feature_set].copy()
 
     config["hyperparameters"] = validate_hyperparameters(
@@ -257,7 +319,8 @@ def validate_config(config):
     )
 
     positive_class_weight = config.get(
-        "positive_class_weight", 1.0
+        "positive_class_weight",
+        3.0 if config["model_type"] == "catboost" else 1.0
     )
 
     if (
@@ -269,12 +332,12 @@ def validate_config(config):
         )
 
     if (
-        config["model_type"] != "gradient_boosting"
+        config["model_type"] not in {"gradient_boosting", "catboost"}
         and positive_class_weight != 1.0
     ):
         raise ValueError(
             "Custom class weighting is currently supported "
-            "only for gradient_boosting"
+            "only for gradient_boosting and catboost"
         )
 
     config["positive_class_weight"] = float(
@@ -282,7 +345,8 @@ def validate_config(config):
     )
 
     threshold = config.get(
-        "classification_threshold", 0.5
+        "classification_threshold",
+        0.45 if config["model_type"] == "catboost" else 0.5
     )
 
     if (
@@ -295,7 +359,7 @@ def validate_config(config):
 
     config["classification_threshold"] = float(threshold)
 
-    return config
+    return validate_training_window(config)
 
 
 # ==================================================
@@ -303,6 +367,33 @@ def validate_config(config):
 # ==================================================
 
 def load_dataset(config):
+
+    config = validate_training_window(dict(config))
+
+    monthly = (
+        config["training_strategy"] == "monthly_expanding"
+    )
+
+    recent_condition = ""
+
+    validation_start_sql = "DATE '2026-07-01'"
+    validation_end_sql = "DATE '2026-09-01'"
+    validation_cutoff_sql = "DATETIME '2026-10-01 00:00:00'"
+
+    if monthly:
+
+        recent_condition = '''
+                    WHEN source_system = 'new'
+                        AND opened_date >= @recent_training_start
+                        AND opened_date < @recent_training_end
+                        AND closed_at < DATETIME(@training_cutoff)
+                        THEN 'train'
+        '''
+
+        validation_start_sql = "@validation_start"
+        validation_end_sql = "@validation_end"
+        validation_cutoff_sql = "DATETIME(@validation_label_cutoff)"
+
 
     client = bigquery.Client(
         project=config["project_id"],
@@ -347,11 +438,12 @@ def load_dataset(config):
                         )
                         THEN 'train'
 
+                    {recent_condition}
+
                     WHEN source_system = 'new'
-                        AND opened_date >= DATE '2026-07-01'
-                        AND opened_date < DATE '2026-09-01'
-                        AND closed_at <
-                            DATETIME '2026-10-01 00:00:00'
+                        AND opened_date >= {validation_start_sql}
+                        AND opened_date < {validation_end_sql}
+                        AND closed_at < {validation_cutoff_sql}
                         THEN 'validation'
 
                     ELSE 'excluded'
@@ -388,6 +480,27 @@ def load_dataset(config):
             )
         ]
     )
+
+    if monthly:
+
+        from datetime import date
+
+        job_config.query_parameters = [
+            *job_config.query_parameters,
+            bigquery.ScalarQueryParameter(
+                "recent_training_start",
+                "DATE",
+                date.fromisoformat(RECENT_TRAINING_START),
+            ),
+            *[
+                bigquery.ScalarQueryParameter(
+                    field,
+                    "DATE",
+                    date.fromisoformat(config[field]),
+                )
+                for field in WINDOW_FIELDS
+            ],
+        ]
 
     query_start = time.perf_counter()
 
@@ -484,12 +597,43 @@ def build_pipeline(
     model_type,
     feature_columns,
     hyperparameters=None,
+    positive_class_weight=None,
 ):
 
     hyperparameters = validate_hyperparameters(
         model_type,
         {} if hyperparameters is None else hyperparameters,
     )
+
+    if model_type == "catboost":
+
+        if list(feature_columns) != FEATURE_SETS["v1"]:
+            raise ValueError(
+                "CatBoost requires the V1 feature contract"
+            )
+
+        weight = (
+            3.0 if positive_class_weight is None
+            else positive_class_weight
+        )
+
+        preprocessor = CatBoostPreprocessor()
+
+        model = CatBoostClassifier(
+            **hyperparameters,
+            loss_function="Logloss",
+            class_weights=[1.0, weight],
+            cat_features=list(feature_columns),
+            random_seed=RANDOM_STATE,
+            thread_count=2,
+            verbose=False,
+            allow_writing_files=False,
+        )
+
+        return Pipeline([
+            ("preprocessor", preprocessor),
+            ("model", model),
+        ])
 
     categorical_columns = [
         "source_system",
@@ -634,7 +778,20 @@ def train_model(
     positive_class_weight=1.0,
 ):
 
-    if positive_class_weight == 1.0:
+    if isinstance(
+        pipeline.named_steps["model"],
+        CatBoostClassifier,
+    ):
+
+        model = pipeline.named_steps["model"]
+
+        model.set_params(
+            class_weights=[1.0, positive_class_weight]
+        )
+
+        pipeline.fit(X_train, y_train)
+
+    elif positive_class_weight == 1.0:
 
         pipeline.fit(X_train, y_train)
 
@@ -670,6 +827,7 @@ def evaluate_model(
     X_validation,
     y_validation,
     classification_threshold=0.5,
+    service_request_keys=None,
 ):
 
     probabilities = pipeline.predict_proba(
@@ -686,7 +844,7 @@ def evaluate_model(
         labels=[0, 1],
     ).ravel()
 
-    return {
+    metrics = {
         "accuracy": float(
             accuracy_score(y_validation, predictions)
         ),
@@ -725,6 +883,21 @@ def evaluate_model(
         "false_negative": int(fn),
         "true_positive": int(tp),
     }
+
+    if service_request_keys is not None:
+
+        from topk_metrics import evaluate_topk
+
+        metrics.update(
+            evaluate_topk(
+                y_validation,
+                probabilities,
+                service_request_keys,
+            )
+        )
+
+    return metrics
+
 
 
 # ==================================================
@@ -836,6 +1009,16 @@ def validate_existing_run(run, dataset, config):
             == config["feature_columns"],
     ]
 
+    expected_split = get_split_definition(
+        config, SPLIT_DEFINITION
+    )
+
+    actual_split = normalize_json(
+        dataset["split_definition"]
+    )
+
+    checks.append(actual_split == expected_split)
+
     if not all(checks):
         raise ValueError(
             "Run ID already exists with different configuration"
@@ -851,6 +1034,12 @@ def build_training_response(run, dataset, config, reused=False):
         "dataset_fingerprint": dataset["dataset_fingerprint"],
         "model_type": run["model_type"],
         "training_scope": dataset["training_scope"],
+        "training_strategy": normalize_json(
+            dataset["split_definition"]
+        ).get("training_strategy", "fixed"),
+        "split_definition": normalize_json(
+            dataset["split_definition"]
+        ),
         "training_records": dataset["training_records"],
         "validation_records": dataset["validation_records"],
         "training_overdue_rate": dataset["training_overdue_rate"],
@@ -1010,6 +1199,7 @@ def main(request):
             config["model_type"],
             config["feature_columns"],
             config["hyperparameters"],
+            positive_class_weight=config["positive_class_weight"],
         )
 
         stage_start = time.perf_counter()
@@ -1026,11 +1216,31 @@ def main(request):
             time.perf_counter() - stage_start,
         )
 
+        validation_keys = dataframe.loc[
+            X_validation.index,
+            "service_request_key",
+        ]
+
+        if not X_validation.index.equals(
+            y_validation.index
+        ):
+            raise ValueError(
+                "Validation feature and label index mismatch"
+            )
+
+        if not X_validation.index.equals(
+            validation_keys.index
+        ):
+            raise ValueError(
+                "Validation case key index mismatch"
+            )
+
         metrics = evaluate_model(
             pipeline,
             X_validation,
             y_validation,
             config["classification_threshold"],
+            service_request_keys=validation_keys,
         )
 
         upload_started = True

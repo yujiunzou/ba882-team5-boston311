@@ -215,6 +215,17 @@ class ModelRegistry:
                 "selection_reason": selection[
                     "selection_reason"
                 ],
+                "primary_metric": selection.get(
+                    "primary_metric", "f1"
+                ),
+                "secondary_metrics": selection.get(
+                    "secondary_metrics",
+                    ["average_precision", "roc_auc"],
+                ),
+                "candidate_count": selection.get(
+                    "candidate_count",
+                    len(selection["rankings"]),
+                ),
                 "rankings": selection["rankings"],
                 "artifact_generation": artifact["generation"],
                 "artifact_size": artifact["size"],

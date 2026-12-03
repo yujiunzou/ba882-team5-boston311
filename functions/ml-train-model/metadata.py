@@ -9,6 +9,8 @@ import json
 
 import pandas as pd
 
+from training_window import get_split_definition
+
 
 FINGERPRINT_VERSION = "v1"
 
@@ -92,7 +94,9 @@ def build_dataset_fingerprint(dataframe, config):
         "feature_columns": config["feature_columns"],
         "training_scope": config["training_scope"],
         "target_column": "overdue_label",
-        "split_definition": SPLIT_DEFINITION,
+        "split_definition": get_split_definition(
+            config, SPLIT_DEFINITION
+        ),
     }
 
     digest = hashlib.sha256()
@@ -202,7 +206,9 @@ def build_dataset_record(dataframe, config):
         "feature_columns": config["feature_columns"],
         "target_column": "overdue_label",
         "training_scope": config["training_scope"],
-        "split_definition": SPLIT_DEFINITION,
+        "split_definition": get_split_definition(
+            config, SPLIT_DEFINITION
+        ),
         "training_records": int(len(train)),
         "validation_records": int(len(validation)),
         "test_records": None,

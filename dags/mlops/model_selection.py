@@ -1,7 +1,10 @@
 """
 Model selection for Boston 311 overdue prediction.
 
-Rank successful models using validation metrics.
+Rank successful models using validation risk-ranking metrics.
+
+Policy v2 prioritizes average precision, followed by ROC-AUC
+and F1. All candidates must use the same validation dataset.
 Selection does not imply deployment approval.
 """
 
@@ -9,12 +12,12 @@ import math
 
 
 SELECTION_METRICS = (
-    "f1",
     "average_precision",
     "roc_auc",
+    "f1",
 )
 
-SELECTION_POLICY_VERSION = "v1"
+SELECTION_POLICY_VERSION = "v2"
 
 
 def validate_training_results(results):
@@ -105,9 +108,10 @@ def select_best_model(results):
     ranked = sorted(
         results,
         key=lambda result: (
-            -result["metrics"]["f1"],
-            -result["metrics"]["average_precision"],
-            -result["metrics"]["roc_auc"],
+            *(
+                -result["metrics"][metric]
+                for metric in SELECTION_METRICS
+            ),
             result["run_id"],
         ),
     )
@@ -131,18 +135,20 @@ def select_best_model(results):
 
     return {
         "selection_policy_version": SELECTION_POLICY_VERSION,
-        "primary_metric": "f1",
-        "secondary_metrics": [
-            "average_precision",
-            "roc_auc",
-        ],
+        "primary_metric": SELECTION_METRICS[0],
+        "secondary_metrics": list(
+            SELECTION_METRICS[1:]
+        ),
         "selected_run_id": winner["run_id"],
         "selected_model_type": winner["model_type"],
         "selected_model": winner,
         "rankings": rankings,
         "candidate_count": len(results),
         "selection_reason": (
-            "Highest validation F1, with average precision "
-            "and ROC-AUC as secondary ranking metrics."
+            "Highest validation average precision, with "
+            "ROC-AUC and F1 as secondary ranking metrics. "
+            "Prioritizes overdue-risk ranking for operational "
+            "resource allocation. Selection does not imply "
+            "production deployment approval."
         ),
     }
