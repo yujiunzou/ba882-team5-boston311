@@ -1,0 +1,19 @@
+# Local Python environments
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Local credentials and environment variables
+.env
+.env.*
+sa-key.json
+*.pem
+*.key
+
+# Local model artifacts
+*.joblib
+*.pkl

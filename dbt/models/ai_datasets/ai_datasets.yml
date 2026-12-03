@@ -1,0 +1,127 @@
+version: 2
+
+models:
+  - name: service_request_features
+    description: >
+      ML feature dataset for Boston 311 overdue risk
+      prediction. One row per service request.
+
+    columns:
+      - name: service_request_key
+        description: Unique identifier across both 311 systems.
+        data_tests:
+          - unique
+          - not_null
+
+      - name: opened_at
+        data_tests:
+          - not_null
+
+      - name: source_system
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['legacy', 'new']
+
+      - name: opened_month
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+                quote: false
+
+      - name: opened_day_of_week
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7]
+                quote: false
+
+      - name: opened_hour
+        data_tests:
+          - not_null
+
+      - name: is_weekend
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+      - name: overdue_label
+        description: >
+          1 for overdue, 0 for on time,
+          and NULL for unknown outcomes.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+      - name: is_training_eligible
+        data_tests:
+          - not_null
+
+
+  - name: service_request_features_v2
+    description: >
+      Extended ML feature dataset for retrospective
+      overdue risk prediction experiments.
+      Preserves V1 features and labels and adds
+      geographic, temporal, department, and SLA features.
+
+    columns:
+      - name: service_request_key
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('service_request_features')
+                field: service_request_key
+
+      - name: source_system
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['legacy', 'new']
+
+      - name: zip_code
+        description: Normalized five-digit ZIP code.
+        data_tests:
+          - not_null
+
+      - name: city_council_district
+        data_tests:
+          - not_null
+
+      - name: weekday_hour
+        description: Interaction between opening weekday and hour.
+        data_tests:
+          - not_null
+
+      - name: department
+        description: Standardized department from the latest record.
+        data_tests:
+          - not_null
+
+      - name: sla_hours
+        description: >
+          Hours between opening and the latest recorded target
+          close date. Initial availability is not guaranteed.
+
+      - name: overdue_label
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+      - name: is_training_eligible
+        data_tests:
+          - not_null

@@ -1,4 +1,6 @@
 apache-airflow-providers-google
+google-auth
+google-cloud-bigquery
 google-cloud-storage
 requests
 astro-run-dag
