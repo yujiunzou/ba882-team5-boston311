@@ -244,14 +244,19 @@ class MetadataRegistry:
         self.dataset = os.environ["MLOPS_DATASET"]
         self.location = os.environ["MLOPS_LOCATION"]
 
+        # Allow only approved personal and shared registries.
+        allowed_datasets = {
+            "boston311_janice_mlops",
+            "boston311_mlops",
+        }
+
         if (
             self.project_id != "ba882-team5-project"
-            or self.dataset != "boston311_janice_mlops"
+            or self.dataset not in allowed_datasets
             or self.location != "us-central1"
         ):
             raise ValueError(
-                "Metadata registry is restricted to "
-                "the isolated development environment"
+                "Metadata registry is restricted to approved resources"
             )
 
         self.client = bigquery.Client(
