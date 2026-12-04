@@ -32,15 +32,25 @@ class ModelRegistry:
         self.location = os.environ["MLOPS_LOCATION"]
         self.bucket = os.environ["ML_ARTIFACT_BUCKET"]
 
-        # Development environment safety guard.
+        # Allow only approved dataset and bucket combinations.
+        allowed_environments = {
+            (
+                "boston311_janice_mlops",
+                "ba882-team5-janice-test-raw",
+            ),
+            (
+                "boston311_mlops",
+                "ba882-team5-boston311-ml-artifacts",
+            ),
+        }
+
         if (
             self.project != "ba882-team5-project"
-            or self.dataset != "boston311_janice_mlops"
             or self.location != "us-central1"
-            or self.bucket != "ba882-team5-janice-test-raw"
+            or (self.dataset, self.bucket) not in allowed_environments
         ):
             raise ValueError(
-                "Model registry is restricted to development resources"
+                "Model registry is restricted to approved resources"
             )
 
         self.bq = bigquery.Client(
