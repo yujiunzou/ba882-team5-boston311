@@ -31,7 +31,7 @@ def mlops_schema_setup():
         dataset.location = location
         client.create_dataset(dataset, exists_ok=True)
 
-        sql_path = Path(__file__).resolve().parents[1] / "scripts" / "mlops" / "create_metadata_tables.sql"
+        sql_path = Path(__file__).resolve().parent / "mlops" / "sql" / "create_metadata_tables.sql"
         ddl = sql_path.read_text(encoding="utf-8")
         ddl = ddl.replace("__PROJECT_ID__", project).replace("__MLOPS_DATASET__", dataset_id)
         statements = [statement.strip() for statement in ddl.split(";") if statement.strip()]
