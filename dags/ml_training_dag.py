@@ -27,6 +27,15 @@ from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 
+# Support local Airflow and versioned Astro DAG bundles.
+import sys
+from pathlib import Path
+
+DAG_DIR = str(Path(__file__).resolve().parent)
+
+if DAG_DIR not in sys.path:
+    sys.path.insert(0, DAG_DIR)
+
 from mlops.monthly_config import (
     MODEL_CONFIGURATIONS,
     resolve_training_window,
