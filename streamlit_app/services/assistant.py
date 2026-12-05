@@ -1,4 +1,5 @@
 import json
+import os
 
 from services.data import GROUPS
 from services.settings import ServiceError
@@ -34,7 +35,7 @@ class VertexLLM:
 
         try:
             with genai.Client(
-                vertexai=True, project=self.settings.project, location=self.settings.location,
+                vertexai=True, project=self.settings.project, location=os.getenv("OPS_LLM_LOCATION", self.settings.location),
                 credentials=self.credentials,
                 http_options=types.HttpOptions(api_version="v1", timeout=20000),
             ) as client:
