@@ -149,3 +149,19 @@ def test_optional_prediction_endpoint_still_validated(monkeypatch, endpoint):
     monkeypatch.setenv("OPS_PREDICTION_URL", endpoint)
     with pytest.raises(ServiceError, match="HTTPS development prediction URL"):
         Settings.from_env()
+
+
+def test_truncated_gemini_response_is_not_presented(monkeypatch, settings):
+    from contextlib import nullcontext
+    from google import genai
+    from google.genai import types
+    from services.assistant import VertexLLM
+    response = SimpleNamespace(
+        candidates=[SimpleNamespace(finish_reason=types.FinishReason.MAX_TOKENS)],
+        text="Partial explanation",
+    )
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kwargs: response))
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: nullcontext(client))
+    llm = VertexLLM(replace(settings, llm_model="gemini-4-hydrogen"))
+    with pytest.raises(ServiceError, match="generation limit"):
+        llm.generate("Summarize verified counts", {})

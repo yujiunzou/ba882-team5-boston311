@@ -37,19 +37,24 @@ class VertexLLM:
             with genai.Client(
                 vertexai=True, project=self.settings.project, location=os.getenv("OPS_LLM_LOCATION", self.settings.location),
                 credentials=self.credentials,
-                http_options=types.HttpOptions(api_version="v1", timeout=20000),
+                http_options=types.HttpOptions(api_version="v1", timeout=60000),
             ) as client:
                 response = client.models.generate_content(
                     model=self.settings.llm_model,
                     contents=json.dumps({"task": task, "evidence": evidence}, default=str),
                     config=types.GenerateContentConfig(
-                        system_instruction=POLICY, temperature=0, max_output_tokens=768,
+                        system_instruction=POLICY, temperature=0, max_output_tokens=4096,
                         response_mime_type="application/json" if schema else "text/plain",
                         response_schema=schema,
                     ),
                 )
+                if (response.candidates and
+                        response.candidates[0].finish_reason == types.FinishReason.MAX_TOKENS):
+                    raise ServiceError("Gemini reached its generation limit. Try again.")
                 if response.text and response.text.strip():
                     return response.text.strip()
+        except ServiceError:
+            raise
         except Exception as exc:
             raise ServiceError("Gemini was unavailable. The underlying evidence is still available.") from exc
         raise ServiceError("Gemini returned no usable response.")
