@@ -15,6 +15,7 @@ from services.settings import ServiceError, Settings
 def settings(monkeypatch):
     for name in ("OPS_MODE", "OPS_LLM_PROVIDER", "OPS_FRESHNESS_HOURS", "OPS_MAX_BYTES"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPS_PREDICTION_URL", "https://dev.example.test")
     return Settings.from_env()
 
 
@@ -119,4 +120,32 @@ def test_live_rejects_shared_dataset(monkeypatch):
     monkeypatch.setenv("OPS_MODE", "live")
     monkeypatch.setenv("OPS_DATASET", "boston311_analytics")
     with pytest.raises(ServiceError, match="isolated"):
+        Settings.from_env()
+
+
+def test_live_assistant_without_prediction_endpoint(monkeypatch):
+    monkeypatch.setenv("OPS_MODE", "live")
+    monkeypatch.setenv("OPS_DATASET", "boston311_fengqing_dev")
+    monkeypatch.setenv("OPS_LLM_PROVIDER", "vertex")
+    monkeypatch.delenv("OPS_PREDICTION_URL", raising=False)
+    config = Settings.from_env()
+    assert config.endpoint == ""
+    def unexpected_auth(_):
+        pytest.fail("Prediction auth must not run without an endpoint")
+    with pytest.raises(ServiceError, match="OPS_PREDICTION_URL"):
+        PredictionAPI(config, token_provider=unexpected_auth).token()
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://dev.example.test",
+    "https://user:password@dev.example.test",
+    "https://dev.example.test?token=x",
+    "https://dev.example.test#fragment",
+])
+def test_optional_prediction_endpoint_still_validated(monkeypatch, endpoint):
+    monkeypatch.setenv("OPS_MODE", "live")
+    monkeypatch.setenv("OPS_DATASET", "boston311_fengqing_dev")
+    monkeypatch.setenv("OPS_LLM_PROVIDER", "vertex")
+    monkeypatch.setenv("OPS_PREDICTION_URL", endpoint)
+    with pytest.raises(ServiceError, match="HTTPS development prediction URL"):
         Settings.from_env()
