@@ -98,6 +98,8 @@ class PredictionAPI:
         self.post = post
 
     def token(self):
+        if not self.settings.endpoint:
+            raise ServiceError("Set OPS_PREDICTION_URL to use request risk prediction.")
         try:
             return self.token_provider(self.settings)
         except Exception as exc:

@@ -38,7 +38,7 @@ class Settings:
                 raise ServiceError("Set a valid BigQuery project ID.")
             if not re.fullmatch(r"boston311_[a-zA-Z0-9_]+_dev", dataset):
                 raise ServiceError("Set OPS_DATASET to your isolated boston311_<name>_dev dataset.")
-            if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+            if endpoint and (url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment):
                 raise ServiceError("Set an HTTPS development prediction URL without credentials or query parameters.")
             if provider == "demo":
                 raise ServiceError("Use Vertex or disable AI in live mode.")
