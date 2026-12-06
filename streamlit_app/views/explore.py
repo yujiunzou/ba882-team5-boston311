@@ -4,6 +4,7 @@ Every figure comes from services/analytics.py: live BigQuery queries on the dbt 
 labelled demo figures in demo mode. Filters apply only when "Apply filters" is clicked, so changing
 dropdowns does not run a query each time. The map stays a proposed placeholder by agreement.
 """
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -75,14 +76,23 @@ def _table(rows, name, columns):
                  column_config={key: COLUMNS[key] for key in columns})
 
 
+TARGET_PCT = 80  # design rule: red = below 80% closed on time
+
+
 def _bars(rows):
-    """Neighborhood names with a horizontal bar and percentage for % closed on time."""
+    """Neighborhood names with a horizontal bar and percentage for % closed on time, red below 80%."""
     frame = pd.DataFrame(rows, columns=["name", *COLUMNS])
     frame["on_time_pct"] = frame["on_time"] * 100
-    st.dataframe(frame[["name", "on_time_pct"]], hide_index=True, width="stretch", column_config={
-        "name": st.column_config.TextColumn("Neighborhood"),
-        "on_time_pct": st.column_config.ProgressColumn("Closed on time", format="%.1f%%", min_value=0, max_value=100),
-    })
+    frame["label"] = frame["on_time_pct"].map(lambda value: f"{value:.1f}%")
+    order = list(frame["name"])  # keep the order the rows arrive in (highest first, or lowest first)
+    base = alt.Chart(frame).encode(y=alt.Y("name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)))
+    bars = base.mark_bar(cornerRadiusEnd=3).encode(
+        x=alt.X("on_time_pct:Q", title="% closed on time", scale=alt.Scale(domain=[0, 100])),
+        color=alt.condition(alt.datum.on_time_pct < TARGET_PCT, alt.value(ui.RED), alt.value(ui.BLUE)),
+        tooltip=[alt.Tooltip("name:N", title="Neighborhood"), alt.Tooltip("label:N", title="Closed on time")],
+    )
+    labels = base.mark_text(align="left", dx=4).encode(x="on_time_pct:Q", text="label:N")
+    st.altair_chart((bars + labels).properties(height=36 * len(frame) + 30), width="stretch")
 
 
 def _figures(source, filters):
@@ -126,7 +136,7 @@ def _figures(source, filters):
             st.caption(f"Showing {filters.neighborhood} only. Choose \"All neighborhoods\" and apply "
                        "to compare neighborhoods.")
         else:
-            st.caption("Highest and lowest neighborhoods by on-time rate.")
+            st.caption("Highest and lowest neighborhoods by on-time rate. Red = below 80% on time.")
             hoods = source.by_neighborhood(filters)
             st.markdown("**Highest**")  # stacked so the bars and percentages have the full card width
             _bars(hoods[:3])

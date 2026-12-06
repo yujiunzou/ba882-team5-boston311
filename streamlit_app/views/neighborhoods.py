@@ -5,6 +5,7 @@ services/analytics.py: the same queries as Home and Explore, filtered to the cho
 with the citywide values (already cached for Home) as comparison chips. The map stays a proposed
 placeholder by agreement. `pages` is an optional dict of st.Page objects passed in by app.py.
 """
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -57,8 +58,20 @@ def _trend(source, choice, filters):
         st.info("No monthly data for this neighborhood.")
         return
     trend["closed_on_time_pct"] = trend["on_time"] * 100
-    st.line_chart(trend, x="month", y="closed_on_time_pct", color="area", x_label="Month opened",
-                  y_label="% closed on time", height=280)
+    lines = alt.Chart(trend).mark_line().encode(
+        x=alt.X("month:T", title="Month opened"),
+        y=alt.Y("closed_on_time_pct:Q", title="% closed on time", scale=alt.Scale(domain=[0, 100])),
+        color=alt.Color("area:N", title=None, sort=[choice, "Citywide"],
+                        scale=alt.Scale(domain=[choice, "Citywide"], range=[ui.BLUE, "#8DC1EE"]),
+                        legend=alt.Legend(orient="bottom")),
+        tooltip=["area:N", alt.Tooltip("month:T", format="%b %Y"),
+                 alt.Tooltip("closed_on_time_pct:Q", title="% closed on time", format=".1f")],
+    )
+    target = pd.DataFrame({"target": [80], "label": ["80% target"]})
+    rule = alt.Chart(target).mark_rule(color=ui.RED, strokeDash=[6, 4]).encode(y="target:Q")
+    rule_label = alt.Chart(target).mark_text(color=ui.RED_TEXT, align="left", dx=4, dy=-7).encode(
+        y="target:Q", x=alt.value(0), text="label:N")
+    st.altair_chart((lines + rule + rule_label).properties(height=280), width="stretch")
 
 
 def _figures(source, settings, choice):

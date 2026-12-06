@@ -84,6 +84,18 @@ def test_neighborhood_demo_shows_types_trend_and_demo_label():
     assert len(app.get("vega_lite_chart")) == 1
 
 
+def test_neighborhood_trend_has_a_labelled_80_percent_target_line():
+    import json
+    from views import ui
+    app = AppTest.from_string(DEMO).run()
+    spec = json.loads(app.get("vega_lite_chart")[0].proto.spec)
+    rules = [layer for layer in spec["layer"] if layer["mark"]["type"] == "rule"]
+    texts = [layer for layer in spec["layer"] if layer["mark"]["type"] == "text"]
+    assert len(rules) == 1 and rules[0]["mark"]["color"] == ui.RED and rules[0]["mark"]["strokeDash"]
+    assert rules[0]["encoding"]["y"]["field"] == "target" and texts[0]["encoding"]["text"]["field"] == "label"
+    assert sum(layer["mark"]["type"] == "line" for layer in spec["layer"]) == 1  # neighborhood + citywide series
+
+
 def test_neighborhood_shows_a_warning_when_bigquery_fails():
     app = AppTest.from_string(BROKEN).run()
     assert not app.exception

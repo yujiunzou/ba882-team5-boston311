@@ -51,7 +51,8 @@ def test_explore_demo_shows_labelled_figures_charts_and_tables():
     app = AppTest.from_string(DEMO).run()
     assert not app.exception
     assert ">1,200<" in _html(app) and "Demo figures, not live data" in _html(app)
-    assert len(app.dataframe) == 4  # category, department, highest and lowest neighborhoods
+    assert len(app.dataframe) == 2  # category and department tables
+    assert len(_specs(app)) == 3  # monthly chart, highest and lowest neighborhood bars
     assert [h.value for h in app.subheader][:2] == ["Requests per month", "By service category"]
 
 
@@ -86,9 +87,13 @@ def test_explore_without_settings_shows_no_numbers():
     assert "No data source connected" in _html(app)
 
 
-def _chart_mark(app):
+def _specs(app):
     import json
-    spec = json.loads(app.get("vega_lite_chart")[0].proto.spec)
+    return [json.loads(chart.proto.spec) for chart in app.get("vega_lite_chart")]
+
+
+def _chart_mark(app):
+    spec = _specs(app)[0]  # the monthly chart comes first
     mark = spec.get("mark") or spec["layer"][0]["mark"]
     return mark["type"] if isinstance(mark, dict) else mark
 
@@ -96,17 +101,29 @@ def _chart_mark(app):
 def test_monthly_toggle_switches_between_volume_and_on_time():
     app = AppTest.from_string(DEMO).run()
     toggle = app.button_group[0]
-    assert toggle.value == "Volume" and len(app.get("vega_lite_chart")) == 1
+    assert toggle.value == "Volume" and len(_specs(app)) == 3
     assert _chart_mark(app) == "area"  # stacked volume, as in the approved design
     toggle.set_value("% on time").run()
     assert not app.exception
-    assert len(app.get("vega_lite_chart")) == 1 and _chart_mark(app) == "line"
+    assert len(_specs(app)) == 3 and _chart_mark(app) == "line"
+
+
+def _bar_specs(app):
+    return [spec for spec in _specs(app) if "layer" in spec and spec["layer"][0]["mark"]["type"] == "bar"]
 
 
 def test_neighborhood_comparison_has_bars_for_top_and_bottom_three():
     app = AppTest.from_string(DEMO).run()
-    bars = [frame for frame in app.dataframe if "on_time_pct" in frame.value.columns]
-    assert len(bars) == 2 and all(len(frame.value) <= 3 for frame in bars)
+    assert len(_bar_specs(app)) == 2  # highest and lowest blocks
+    assert [m.value for m in app.markdown if m.value in ("**Highest**", "**Lowest**")] == ["**Highest**", "**Lowest**"]
+
+
+def test_neighborhood_bars_are_red_below_80_percent():
+    from views import ui
+    spec = _bar_specs(AppTest.from_string(DEMO).run())[0]
+    color = spec["layer"][0]["encoding"]["color"]
+    assert "on_time_pct < 80" in color["condition"]["test"]
+    assert color["condition"]["value"] == ui.RED and color["value"] == ui.BLUE
 
 
 def test_neighborhood_comparison_is_hidden_for_one_neighborhood():
