@@ -12,7 +12,7 @@ Demo mode runs entirely locally. The request keys and scores are fictional and t
 
 - Target `janice/genai-streamlit` at `5c962c24` contains the staging, intermediate and marts models. This app only adds `streamlit_app/`. The root Dockerfile and dependency file still belong to Airflow.
 - Read-only reference `janice/ml-final-integration` at `54840bc6` supplies the V1/V2 feature schemas and the prediction function. The API accepts an authenticated POST with `{"service_request_key":"new:<case_id>"}`. It returns a score, threshold, classification, feature set, model type, version, environment and timestamps. The API determines eligibility and returns 404 for missing features and 422 for ineligible requests.
-- The API resolves the registered version using the `model_version`, `training_run` and `dataset` tables. Development requires a configured candidate version with a successful run. Production uses an approved version with an active full-traffic deployment. The deployment DAG records registry metadata. The prediction function is deployed separately. The app accepts only development candidate responses and has no direct access to registry tables or artifacts.
+- The API resolves the registered version using the `model_version`, `training_run` and `dataset` tables. Development requires a configured candidate version with a successful run. Production uses an approved version with an active full-traffic deployment. The deployment DAG records registry metadata. The prediction function is deployed separately. The app accepts a development candidate (`environment=development`, `model_status=candidate`) or the production model (`environment=production`, `model_status=production`). Mixed or unknown pairs are rejected. It has no direct access to registry tables or artifacts.
 - Live reads use the development copy of `fct_service_requests`. `service_request_key`, `case_status`, `is_closed`, `is_status_current`, `opened_at`, `target_close_at`, and `_loaded_at` govern eligibility and freshness. The username-scoped dataset must already contain the mart. Keep the model endpoint's development feature dataset aligned with the mart.
 - Q&A uses one aggregate tool with fixed dimension and metric enums and displays up to ten groups. It uses `SELECT` only, bounds bytes billed, and sends neither addresses nor individual request keys to the LLM. Counts exclude stale/unknown status records and use Boston local time for the overdue comparison. Historical analysis, arbitrary SQL, filtered questions, and forecasts are out of scope.
 
@@ -96,6 +96,22 @@ python -m streamlit run app.py --server.headless=true --server.address=127.0.0.1
 Set `OPS_MODE=live`, `OPS_DATASET=boston311_<name>_dev`, `OPS_PREDICTION_URL` to the existing development function URL, and `OPS_LLM_MODEL` to an approved Gemini model available in `OPS_LOCATION`. If the token audience differs from the endpoint URL, set `OPS_PREDICTION_AUDIENCE` to the invoker audience. For user ADC, configure `OPS_IMPERSONATE_SERVICE_ACCOUNT` with an existing service account that can invoke the predictor and that your ADC principal can already impersonate for ID tokens. Attached Cloud Run identities can use metadata-issued ID tokens by leaving this field empty.
 
 Vertex is the default live provider. `OPS_LLM_PROVIDER=off` leaves prediction and ranking available and disables AI features. Alternate providers can implement the `generate(task, evidence, schema=None)` interface. The default freshness window is 192 hours to accommodate weekly ingestion. The default BigQuery per-query cap is 1 GB. Both are configurable.
+
+### Production prediction endpoint
+
+To score with the deployed production model while still reading analytics from your development dataset, set:
+
+```bash
+OPS_PREDICTION_URL=https://boston311-ml-predict-rv6refc6pq-uc.a.run.app
+OPS_PREDICTION_AUDIENCE=https://boston311-ml-predict-rv6refc6pq-uc.a.run.app
+OPS_IMPERSONATE_SERVICE_ACCOUNT=boston311-streamlit@ba882-team5-project.iam.gserviceaccount.com
+```
+
+The function reads its own features (`boston311_analytics`), so the app sends only request keys. Keys from the development mart that are missing from the production features return 404 and are listed as excluded. To go back to the development model, set `OPS_PREDICTION_URL` and `OPS_PREDICTION_AUDIENCE` to the development function URL.
+
+**Cloud Shell note:** if the terminal is set to a personal project, `GOOGLE_CLOUD_QUOTA_PROJECT` charges token requests to that project. They then fail with "Could not obtain a Google ID token" (IAM Credentials API `SERVICE_DISABLED`). Start the app with `unset GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_QUOTA_PROJECT` first.
+
+**Gemini note:** "Gemini was unavailable" is often a temporary rate limit (HTTP 429). Wait a minute and retry. Predictions and figures still work.
 
 ## Cloud Run commands for an approved deployment
 
