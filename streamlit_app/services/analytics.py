@@ -77,13 +77,14 @@ class BigQueryAnalytics:
         return self.runner(self.settings.project, self.settings.location, self.settings.max_bytes,
                            sql, tuple(params), _credentials=self.credentials)
 
-    def _grouped(self, column, filters, extra="", order="requests DESC"):
+    def _grouped(self, column, filters, extra="", order="requests DESC", limit=None):
+        limit_sql = f" LIMIT {int(limit)}" if limit else ""
         return self._rows(
             f"""SELECT {column} AS name, COUNT(*) AS requests, {ON_TIME} AS on_time,
                        {MEDIAN_HOURS} AS median_hours, {OPEN_NOW} AS open_now
                 FROM {self.prefix}.fct_service_requests`
                 WHERE {WHERE} {extra}
-                GROUP BY name ORDER BY {order}""",
+                GROUP BY name ORDER BY {order}{limit_sql}""",
             filters.params(),
         )
 
@@ -138,6 +139,19 @@ class BigQueryAnalytics:
                              extra="AND neighborhood_group NOT IN ('(unknown)', 'Boston (unspecified)')",
                              order="on_time DESC")
 
+    def by_service_type(self, filters=Filters(), limit=5):
+        """Most common standardized service types (service_type_std) for the filters."""
+        return self._grouped("service_type_std", filters, order="requests DESC", limit=limit)
+
+    def on_time_trend(self, filters=Filters()):
+        """% closed on time per month across both systems (for neighborhood vs. citywide)."""
+        return self._rows(
+            f"""SELECT DATE_TRUNC(opened_date, MONTH) AS month, COUNT(*) AS requests, {ON_TIME} AS on_time
+                FROM {self.prefix}.fct_service_requests` WHERE {WHERE}
+                GROUP BY month ORDER BY month""",
+            filters.params(),
+        )
+
 
 class DemoAnalytics:
     """Small fictional numbers so every page works without cloud access. Filters are ignored."""
@@ -163,8 +177,8 @@ class DemoAnalytics:
         return rows
 
     def _grouped(self, names):
-        return [{"name": name, "requests": 400 - 100 * i, "on_time": 0.9 - 0.05 * i,
-                 "median_hours": 8.0 + 4 * i, "open_now": 20 - 5 * i} for i, name in enumerate(names)]
+        return [{"name": name, "requests": 400 - 60 * i, "on_time": 0.9 - 0.05 * i,
+                 "median_hours": 8.0 + 4 * i, "open_now": 20 - 3 * i} for i, name in enumerate(names)]
 
     def by_category(self, filters=Filters()):
         return self._grouped(self.options()["categories"])
@@ -174,6 +188,14 @@ class DemoAnalytics:
 
     def by_neighborhood(self, filters=Filters()):
         return self._grouped(self.options()["neighborhoods"])
+
+    def by_service_type(self, filters=Filters(), limit=5):
+        return self._grouped(["Pothole", "Street light outage", "Missed trash pickup", "Graffiti",
+                              "Sidewalk repair"][:limit])
+
+    def on_time_trend(self, filters=Filters()):
+        return [{"month": date(2026, month, 1), "requests": 100 + month, "on_time": 0.75 + (month % 4) / 50}
+                for month in range(1, 12)]
 
 
 def analytics_for(settings):

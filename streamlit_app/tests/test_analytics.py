@@ -101,3 +101,20 @@ def test_repeated_queries_use_the_cache(empty_cache):
         _cached_rows("ba882-team5-project", "us-central1", 10, "SELECT 1",
                      (("neighborhood", "STRING", "Roxbury"),))
         assert client.return_value.query.call_count == 2  # a different filter is a new query
+
+
+def test_service_types_are_limited_in_sql_and_filtered():
+    recorder = Recorder()
+    BigQueryAnalytics(SETTINGS, runner=recorder).by_service_type(Filters(neighborhood="Dorchester"))
+    call = recorder.calls[0]
+    assert "service_type_std AS name" in call.sql and call.sql.rstrip().endswith("LIMIT 5")
+    assert call.params["neighborhood"] == "Dorchester"
+
+
+def test_on_time_trend_is_monthly_across_both_systems():
+    recorder = Recorder()
+    BigQueryAnalytics(SETTINGS, runner=recorder).on_time_trend(Filters(neighborhood="Roxbury"))
+    sql = recorder.calls[0].sql
+    assert "DATE_TRUNC(opened_date, MONTH) AS month" in sql and "GROUP BY month" in sql
+    assert "source_system AS system" not in sql
+    assert recorder.calls[0].params["neighborhood"] == "Roxbury"

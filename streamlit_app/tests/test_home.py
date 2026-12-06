@@ -13,6 +13,8 @@ from services.settings import ServiceError
 from views import home
 
 class Broken:
+    def options(self):
+        raise ServiceError("BigQuery read failed. Check credentials, dataset location and query budget.")
     def kpis(self):
         raise ServiceError("BigQuery read failed. Check credentials, dataset location and query budget.")
 
@@ -27,6 +29,8 @@ from unittest.mock import patch
 from views import home
 
 class Fake:
+    def options(self):
+        return {"neighborhoods": ["Allston / Brighton", "Dorchester", "West Roxbury"]}
     def kpis(self):
         return {"requests": 874190, "on_time": 0.8431, "median_hours": 10.07, "open_now": 75097}
     def data_as_of(self):
@@ -68,3 +72,13 @@ def test_home_shows_a_warning_when_bigquery_fails():
     assert not app.exception
     assert "BigQuery read failed" in app.warning[0].value
     assert _cards(app).count('class="b311-kpi-value">—<') == 4
+
+
+def test_home_picker_lists_neighborhoods_from_the_data_source():
+    app = AppTest.from_string(LIVE).run()
+    assert app.selectbox[0].options == ["Allston / Brighton", "Dorchester", "West Roxbury"]
+
+
+def test_home_picker_falls_back_to_the_seed_list_when_bigquery_fails():
+    app = AppTest.from_string(BROKEN).run()
+    assert "Dorchester" in app.selectbox[0].options and len(app.selectbox[0].options) == 18

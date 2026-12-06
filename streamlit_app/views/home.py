@@ -13,8 +13,8 @@ from views import ui
 
 SELECTED_KEY = "b311_neighborhood"
 
-# Neighborhood groups from dbt/seeds/neighborhood_map.csv ("Boston (unspecified)" left out).
-# Phase 3 replaces this list with a cached query on dim_neighborhood.
+# Fallback only: the neighborhood groups from dbt/seeds/neighborhood_map.csv ("Boston (unspecified)"
+# left out). The pickers load the live list from dim_neighborhood through neighborhood_names().
 NEIGHBORHOODS = [
     "Allston / Brighton", "Back Bay / Bay Village", "Beacon Hill / West End", "Charlestown",
     "Chestnut Hill", "Dorchester", "Downtown / Financial District", "East Boston",
@@ -36,6 +36,20 @@ def _link(pages, key, label):
         st.page_link(pages[key], label=label)
     else:
         st.caption("Link connected when navigation is added.")
+
+
+def neighborhood_names(settings):
+    """Neighborhood list for the pickers: dim_neighborhood in live mode, demo names in demo mode.
+
+    Falls back to the seed list when there is no data source or the query fails, so the picker
+    keeps working; the figures themselves show a warning in that case.
+    """
+    if settings is None:
+        return NEIGHBORHOODS
+    try:
+        return analytics_for(settings).options()["neighborhoods"] or NEIGHBORHOODS
+    except ServiceError:
+        return NEIGHBORHOODS
 
 
 def _citywide(settings):
@@ -68,10 +82,11 @@ def render(settings=None, pages=None):
     left, right = st.columns([3, 2], gap="large")
     with left:
         current = st.session_state.get(SELECTED_KEY)
+        names = neighborhood_names(settings)
         choice = st.selectbox(
             "Choose your neighborhood",
-            NEIGHBORHOODS,
-            index=NEIGHBORHOODS.index(current) if current in NEIGHBORHOODS else None,
+            names,
+            index=names.index(current) if current in names else None,
             placeholder="Select a neighborhood",
             key="home_neighborhood_pick",
         )

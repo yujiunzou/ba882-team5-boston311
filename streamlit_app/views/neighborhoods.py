@@ -1,30 +1,87 @@
-"""Neighborhoods page (placeholder): one neighborhood compared with the city, from Round 3.
+"""Neighborhoods page: one neighborhood compared with the city, from Round 3 (issue #33).
 
-The selection is shared with Home through st.session_state["b311_neighborhood"]. Figures show
-"—" until Phase 3 adds cached BigQuery queries on fct_service_requests. The map stays a proposed
+The selection is shared with Home through st.session_state["b311_neighborhood"]. Figures come from
+services/analytics.py: the same queries as Home and Explore, filtered to the chosen neighborhood,
+with the citywide values (already cached for Home) as comparison chips. The map stays a proposed
 placeholder by agreement. `pages` is an optional dict of st.Page objects passed in by app.py.
 """
+import pandas as pd
 import streamlit as st
 
+from services.analytics import Filters, analytics_for
+from services.settings import ServiceError
 from views import ui
-from views.home import NEIGHBORHOODS, SELECTED_KEY
-
-KPIS = [
-    ("Closed on time", "city —"),
-    ("Median hours to close", "city —"),
-    ("Requests opened", None),
-    ("Open now · past target", None),
-]
+from views.home import SELECTED_KEY, neighborhood_names
 
 NEXT_STEPS = [
     ("predictions", "Open requests at risk"),
     ("ask", "Ask 311 a question"),
     ("explore", "See the citywide picture"),
 ]
+TYPE_COLUMNS = {
+    "name": st.column_config.TextColumn("Service type"),
+    "requests": st.column_config.NumberColumn("Requests", format="localized"),
+    "on_time": st.column_config.NumberColumn("Closed on time", format="percent"),
+}
 
 
 def _remember_choice():
     st.session_state[SELECTED_KEY] = st.session_state["neighborhoods_pick"]
+
+
+def _percent(value):
+    return f"{value:.1%}" if value is not None else "—"
+
+
+def _hours(value):
+    return f"{value:.1f}" if value is not None else "—"
+
+
+def _kpis(here, city):
+    cards = [
+        ("Closed on time", _percent(here["on_time"]), f"city {_percent(city['on_time'])}"),
+        ("Median hours to close", _hours(here["median_hours"]), f"city {_hours(city['median_hours'])}"),
+        ("Requests opened", f"{here['requests']:,}", None),
+        ("Open right now", f"{here['open_now']:,}", None),
+    ]
+    for column, (label, value, chip) in zip(st.columns(len(cards)), cards):
+        with column:
+            ui.kpi_card(label, value, chip=chip)
+
+
+def _trend(source, choice, filters):
+    here = pd.DataFrame(source.on_time_trend(filters)).assign(area=choice)
+    city = pd.DataFrame(source.on_time_trend(Filters())).assign(area="Citywide")
+    trend = pd.concat([here, city])
+    if trend.empty:
+        st.info("No monthly data for this neighborhood.")
+        return
+    trend["closed_on_time_pct"] = trend["on_time"] * 100
+    st.line_chart(trend, x="month", y="closed_on_time_pct", color="area", x_label="Month opened",
+                  y_label="% closed on time", height=280)
+
+
+def _figures(source, settings, choice):
+    filters = Filters(neighborhood=choice)
+    if settings.mode == "demo":
+        ui.tag("demo", "Demo figures, not live data")
+    else:
+        as_of = source.data_as_of()
+        if as_of.get("loaded_at"):
+            st.caption(f"Since Jan 2024 · both 311 systems · latest data load {as_of['loaded_at']:%b %d, %Y}")
+    _kpis(source.kpis(filters), source.kpis(Filters()))
+
+    left, right = st.columns(2, gap="large")
+    with left, st.container(border=True):
+        st.subheader(f"Most common requests in {choice}")
+        st.caption("Top 5 service types, with % closed on time.")
+        types = pd.DataFrame(source.by_service_type(filters), columns=["name", "requests", "on_time"])
+        st.dataframe(types[["name", "requests", "on_time"]], hide_index=True, width="stretch",
+                     column_config=TYPE_COLUMNS)
+    with right, st.container(border=True):
+        st.subheader("On time each month vs. citywide")
+        st.caption(f"{choice} compared with the citywide % closed on time.")
+        _trend(source, choice, filters)
 
 
 def render(settings=None, pages=None):
@@ -35,11 +92,12 @@ def render(settings=None, pages=None):
         "How requests in one neighborhood compare with Boston as a whole.",
     )
 
+    names = neighborhood_names(settings)
     current = st.session_state.get(SELECTED_KEY)
     choice = st.selectbox(
         "Your neighborhood",
-        NEIGHBORHOODS,
-        index=NEIGHBORHOODS.index(current) if current in NEIGHBORHOODS else None,
+        names,
+        index=names.index(current) if current in names else None,
         placeholder="Select a neighborhood",
         key="neighborhoods_pick",
         on_change=_remember_choice,
@@ -49,21 +107,13 @@ def render(settings=None, pages=None):
         return
 
     st.subheader(choice)
-    st.caption("Jan 2024 – latest load · both 311 systems")
-    for column, (label, chip) in zip(st.columns(len(KPIS)), KPIS):
-        with column:
-            ui.kpi_card(label, "—", chip=chip)
-    ui.tag("placeholder", "Live numbers added in Phase 3")
-
-    left, right = st.columns(2, gap="large")
-    with left, st.container(border=True):
-        st.subheader(f"Most common requests in {choice}")
-        st.caption("Top 5 service types with counts and % on time.")
-        ui.tag("placeholder", "Live data added in Phase 3")
-    with right, st.container(border=True):
-        st.subheader("On time each month vs. citywide")
-        st.caption(f"{choice} compared with the citywide on-time rate.")
-        ui.tag("placeholder", "Live data added in Phase 3")
+    if settings is None:
+        ui.tag("placeholder", "No data source connected")
+    else:
+        try:
+            _figures(analytics_for(settings), settings, choice)
+        except ServiceError as exc:
+            st.warning(str(exc))
 
     with st.container(border=True):
         st.subheader(f"Requests across {choice}")
