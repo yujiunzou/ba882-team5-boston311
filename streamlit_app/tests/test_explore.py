@@ -18,6 +18,9 @@ class Recording(DemoAnalytics):
     def kpis(self, filters):
         st.session_state.setdefault("seen", []).append(filters)
         return {"requests": 874190, "on_time": 0.8431, "median_hours": 10.07, "open_now": 75097}
+    def by_neighborhood(self, filters):
+        st.session_state["neighborhood_queries"] = st.session_state.get("neighborhood_queries", 0) + 1
+        return super().by_neighborhood(filters)
     def data_as_of(self):
         return {"loaded_at": datetime(2026, 11, 30, 17, 3, tzinfo=timezone.utc), "latest_opened": date(2026, 11, 29)}
 
@@ -81,3 +84,37 @@ def test_explore_without_settings_shows_no_numbers():
     app = AppTest.from_string("from views import explore\nexplore.render()").run()
     assert not app.exception
     assert "No data source connected" in _html(app)
+
+
+def _chart_mark(app):
+    import json
+    spec = json.loads(app.get("vega_lite_chart")[0].proto.spec)
+    mark = spec.get("mark") or spec["layer"][0]["mark"]
+    return mark["type"] if isinstance(mark, dict) else mark
+
+
+def test_monthly_toggle_switches_between_volume_and_on_time():
+    app = AppTest.from_string(DEMO).run()
+    toggle = app.button_group[0]
+    assert toggle.value == "Volume" and len(app.get("vega_lite_chart")) == 1
+    assert _chart_mark(app) == "area"  # stacked volume, as in the approved design
+    toggle.set_value("% on time").run()
+    assert not app.exception
+    assert len(app.get("vega_lite_chart")) == 1 and _chart_mark(app) == "line"
+
+
+def test_neighborhood_comparison_has_bars_for_top_and_bottom_three():
+    app = AppTest.from_string(DEMO).run()
+    bars = [frame for frame in app.dataframe if "on_time_pct" in frame.value.columns]
+    assert len(bars) == 2 and all(len(frame.value) <= 3 for frame in bars)
+
+
+def test_neighborhood_comparison_is_hidden_for_one_neighborhood():
+    app = AppTest.from_string(LIVE).run()
+    assert app.session_state["neighborhood_queries"] == 1
+    next(box for box in app.selectbox if box.label == "Neighborhood").select("Dorchester")
+    next(button for button in app.button if button.label == "Apply filters").click().run()
+    assert not app.exception
+    assert app.session_state["neighborhood_queries"] == 1  # no comparison query for one neighborhood
+    assert any("Showing Dorchester only" in caption.value for caption in app.caption)
+    assert len(app.dataframe) == 2  # category and department tables remain

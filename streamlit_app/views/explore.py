@@ -75,6 +75,16 @@ def _table(rows, name, columns):
                  column_config={key: COLUMNS[key] for key in columns})
 
 
+def _bars(rows):
+    """Neighborhood names with a horizontal bar and percentage for % closed on time."""
+    frame = pd.DataFrame(rows, columns=["name", *COLUMNS])
+    frame["on_time_pct"] = frame["on_time"] * 100
+    st.dataframe(frame[["name", "on_time_pct"]], hide_index=True, width="stretch", column_config={
+        "name": st.column_config.TextColumn("Neighborhood"),
+        "on_time_pct": st.column_config.ProgressColumn("Closed on time", format="%.1f%%", min_value=0, max_value=100),
+    })
+
+
 def _figures(source, filters):
     _kpi_row(source.kpis(filters))
 
@@ -82,19 +92,21 @@ def _figures(source, filters):
         st.subheader("Requests per month")
         st.caption("Volume and % closed on time each month, legacy and new systems. The 2026 handover is the "
                    "city's system migration, not a change in demand.")
+        # The toggle only changes which column is drawn; both come from the same cached query.
+        measure = st.segmented_control("Measure", ["Volume", "% on time"], default="Volume", required=True,
+                                       key="explore_measure", label_visibility="collapsed")
         monthly = pd.DataFrame(source.monthly(filters))
         if monthly.empty:
             st.info("No requests match these filters.")
         else:
             monthly["system"] = monthly["system"].map({"legacy": "Legacy system", "new": "New system"})
             monthly["closed_on_time_pct"] = monthly["on_time"] * 100
-            volume, on_time = st.columns(2)
-            with volume:
-                st.bar_chart(monthly, x="month", y="requests", color="system", x_label="Month opened",
-                             y_label="Requests", height=280)
-            with on_time:
+            if measure == "% on time":
                 st.line_chart(monthly, x="month", y="closed_on_time_pct", color="system", x_label="Month opened",
-                              y_label="% closed on time", height=280)
+                              y_label="% closed on time", height=300)
+            else:
+                st.area_chart(monthly, x="month", y="requests", color="system", stack=True,
+                              x_label="Month opened", y_label="Requests", height=300)
 
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True):
@@ -109,15 +121,17 @@ def _figures(source, filters):
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True):
         st.subheader("Neighborhoods: closed on time")
-        st.caption("Highest and lowest neighborhoods by on-time rate.")
-        hoods = source.by_neighborhood(filters)
-        best, worst = st.columns(2)
-        with best:
-            st.markdown("**Highest**")
-            _table(hoods[:5], "Neighborhood", ["on_time"])
-        with worst:
+        if filters.neighborhood:
+            # Comparing one neighborhood with itself is not useful, so skip the section (and its query).
+            st.caption(f"Showing {filters.neighborhood} only. Choose \"All neighborhoods\" and apply "
+                       "to compare neighborhoods.")
+        else:
+            st.caption("Highest and lowest neighborhoods by on-time rate.")
+            hoods = source.by_neighborhood(filters)
+            st.markdown("**Highest**")  # stacked so the bars and percentages have the full card width
+            _bars(hoods[:3])
             st.markdown("**Lowest**")
-            _table(list(reversed(hoods[-5:])), "Neighborhood", ["on_time"])
+            _bars(list(reversed(hoods[-3:])))
     with right, st.container(border=True):
         st.subheader("Map of requests")
         st.caption("Density of request locations, colored by on-time rate.")
