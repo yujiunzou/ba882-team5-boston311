@@ -15,7 +15,7 @@ def test_app_entrypoint(monkeypatch):
     monkeypatch.setenv("OPS_MODE", "demo")
     app = AppTest.from_file(str(APP)).run()
     assert not app.exception
-    assert app.title[0].value == "Request Risk Analysis"
+    assert app.title[0].value == "How is 311 working in your neighborhood?"
 
 
 def test_risk_flow():
