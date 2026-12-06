@@ -56,4 +56,11 @@ def render(settings):
             "- It uses only details known when a request is created, so it cannot see later delays.\n"
             "- Scores are not explanations: no per-request reasons are available."
         )
-        ui.tag("placeholder", "Deployed model version and threshold shown once the live endpoint is connected")
+        st.subheader("The model in use")
+        if settings.mode == "demo":
+            st.caption("Demo mode uses example scores, not the team's model.")
+        elif settings.endpoint:
+            st.caption("Every score in the other two tabs comes from the team's deployed prediction service "
+                       "and shows the model version, feature set and registered threshold it used.")
+        else:
+            ui.tag("placeholder", "Prediction service not configured. Set OPS_PREDICTION_URL.")
