@@ -22,6 +22,11 @@ def is_stale(value, hours, now=None):
     return loaded is None or current - loaded > timedelta(hours=hours) or loaded > current
 
 
+# (environment, model_status) pairs the app accepts. Production is the deployed
+# model; development/candidate is kept for testing against the dev endpoint.
+ACCEPTED_DEPLOYMENTS = {("production", "production"), ("development", "candidate")}
+
+
 @dataclass(frozen=True)
 class Prediction:
     key: str
@@ -39,8 +44,8 @@ class Prediction:
     def from_response(cls, key, data):
         if data["service_request_key"] != key:
             raise ValueError("Unexpected request key")
-        if data["environment"] != "development" or data["model_status"] != "candidate":
-            raise ValueError("Expected an isolated development candidate")
+        if (data["environment"], data["model_status"]) not in ACCEPTED_DEPLOYMENTS:
+            raise ValueError("Expected a development candidate or the production model")
         for field in ("model_version_id", "model_type", "feature_set"):
             if not isinstance(data[field], str) or not data[field].strip():
                 raise ValueError("Missing model metadata")
@@ -130,7 +135,7 @@ class PredictionAPI:
         try:
             return Prediction.from_response(key, response.json())
         except (KeyError, ValueError, TypeError, OverflowError) as exc:
-            raise ServiceError("Prediction API returned invalid metadata or a non-development model.") from exc
+            raise ServiceError("Prediction API returned invalid metadata or an unexpected model.") from exc
 
 
 def rank_predictions(predictor, keys, top_k, freshness_hours):

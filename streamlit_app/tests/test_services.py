@@ -51,7 +51,7 @@ def test_api_failures(settings, status, message):
 
 @pytest.mark.parametrize(("field", "value"), [
     ("risk_score", float("nan")), ("model_version_id", ""), ("environment", "production"),
-    ("model_status", "production"), ("service_request_key", "new:2"), ("classification_threshold", 0),
+    ("model_status", "production"), ("model_status", "retired"), ("service_request_key", "new:2"), ("classification_threshold", 0),
     ("prediction", 0), ("predicted_at", None),
 ])
 def test_invalid_prediction_contract(settings, field, value):
@@ -59,6 +59,13 @@ def test_invalid_prediction_contract(settings, field, value):
         status_code=200, json=lambda: prediction_body() | {field: value}))
     with pytest.raises(ServiceError, match="invalid metadata"):
         api.predict("new:1")
+
+
+def test_production_prediction_accepted(settings):
+    body = prediction_body() | {"environment": "production", "model_status": "production"}
+    api = PredictionAPI(settings, lambda _: "test-token",
+                        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: body))
+    assert api.predict("new:1").environment == "production"
 
 
 def test_network_timeout(settings):
