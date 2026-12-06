@@ -17,6 +17,8 @@ SYSTEMS = {"": "Legacy + new", "legacy": "Legacy system", "new": "New system"}
 # Shared metric definitions (closed on time uses requests with a target date only).
 ON_TIME = ("SAFE_DIVIDE(COUNTIF(is_closed AND has_target AND is_overdue = FALSE), "
            "COUNTIF(is_closed AND has_target AND is_overdue IS NOT NULL))")
+# Requests the on-time rate is computed from: closed, with a target date and a known outcome.
+RATED = "COUNTIF(is_closed AND has_target AND is_overdue IS NOT NULL)"
 MEDIAN_HOURS = "APPROX_QUANTILES(IF(is_closed AND resolution_hours >= 0, resolution_hours, NULL), 100)[OFFSET(50)]"
 OPEN_NOW = "COUNTIF(NOT is_closed AND is_status_current)"
 
@@ -80,7 +82,7 @@ class BigQueryAnalytics:
     def _grouped(self, column, filters, extra="", order="requests DESC", limit=None):
         limit_sql = f" LIMIT {int(limit)}" if limit else ""
         return self._rows(
-            f"""SELECT {column} AS name, COUNT(*) AS requests, {ON_TIME} AS on_time,
+            f"""SELECT {column} AS name, COUNT(*) AS requests, {ON_TIME} AS on_time, {RATED} AS rated,
                        {MEDIAN_HOURS} AS median_hours, {OPEN_NOW} AS open_now
                 FROM {self.prefix}.fct_service_requests`
                 WHERE {WHERE} {extra}
@@ -157,7 +159,8 @@ class DemoAnalytics:
     """Small fictional numbers so every page works without cloud access. Filters are ignored."""
 
     def options(self):
-        return {"neighborhoods": ["Dorchester", "East Boston", "Roxbury"],
+        return {"neighborhoods": ["Allston / Brighton", "Dorchester", "East Boston", "Jamaica Plain",
+                                  "Roxbury", "South End"],
                 "categories": ["Street Lights", "Streets & Sidewalks", "Trash & Recycling"],
                 "departments": ["Public Works", "Transportation"],
                 "first": date(2024, 1, 1), "last": date(2026, 11, 29)}
@@ -177,7 +180,7 @@ class DemoAnalytics:
         return rows
 
     def _grouped(self, names):
-        return [{"name": name, "requests": 400 - 60 * i, "on_time": 0.9 - 0.05 * i,
+        return [{"name": name, "requests": 400 - 60 * i, "on_time": 0.9 - 0.05 * i, "rated": 3000 - 200 * i,
                  "median_hours": 8.0 + 4 * i, "open_now": 20 - 3 * i} for i, name in enumerate(names)]
 
     def by_category(self, filters=Filters()):

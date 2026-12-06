@@ -27,6 +27,7 @@ h1, h2, h3, .b311-eyebrow, .b311-brand {{ font-family: Montserrat, Arial, sans-s
 .b311-eyebrow {{ font-weight: 700; font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: {BLUE}; }}
 .b311-purpose {{ font-size: 1.1rem; color: #2E4A5E; margin: 0 0 0.5rem 0; }}
 .b311-kpi {{ border: 1px solid {BORDER}; border-top: 4px solid {NAVY}; border-radius: 16px; padding: 14px 18px; background: #FFFFFF; }}
+.b311-kpi-alert {{ border-top-color: {RED}; }}
 .b311-kpi-label {{ font-weight: 700; font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: {MUTED}; }}
 .b311-kpi-value {{ font-family: Montserrat, Arial, sans-serif; font-weight: 800; font-size: 1.9rem; color: {NAVY}; }}
 .b311-chip {{ display: inline-block; background: {TINT}; border-radius: 999px; padding: 2px 10px; font-size: 0.85rem; color: #0C2639; }}

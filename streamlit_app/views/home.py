@@ -5,9 +5,11 @@ page can read it. "Citywide at a glance" comes from services/analytics.py: live 
 live mode, labelled demo figures in demo mode, and "—" when no data source is available.
 `pages` is an optional dict of st.Page objects that app.py passes in once navigation is wired up.
 """
+from html import escape
+
 import streamlit as st
 
-from services.analytics import analytics_for
+from services.analytics import Filters, analytics_for
 from services.settings import ServiceError
 from views import ui
 
@@ -22,6 +24,12 @@ NEIGHBORHOODS = [
     "Mission Hill", "Roslindale", "Roxbury", "South Boston / South Boston Waterfront",
     "South End", "West Roxbury",
 ]
+
+# "Neighborhoods at a glance": a neighborhood is ranked only when its on-time rate rests on at least
+# this many rated requests (closed, with a target date). In the Dec 2026 data every neighborhood has
+# over 11,000 except Chestnut Hill (27), so this keeps tiny samples out without hiding real ones.
+MIN_RATED = 1000
+TARGET = 0.80  # cards below this on-time rate get the red top edge used across the app
 
 ENTRY_CARDS = [
     ("explore", "Explore citywide", "Trends, categories and departments across Boston."),
@@ -68,6 +76,65 @@ def _figures(kpis):
         return ["—"] * 4
     return [f"{kpis['requests']:,}", f"{kpis['on_time']:.1%}" if kpis["on_time"] is not None else "—",
             f"{kpis['median_hours']:.1f}" if kpis["median_hours"] is not None else "—", f"{kpis['open_now']:,}"]
+
+
+def rank_neighborhoods(rows, min_rated=MIN_RATED):
+    """Four fixed slots: the two highest on-time rates, then the two lowest.
+
+    Only neighborhoods with an on-time rate and at least min_rated rated requests are ranked.
+    Equal rates are ordered alphabetically, so ties never swap places between refreshes.
+    Returns None when fewer than four neighborhoods qualify.
+    """
+    eligible = [row for row in rows if row.get("on_time") is not None and (row.get("rated") or 0) >= min_rated]
+    if len(eligible) < 4:
+        return None
+    highest = sorted(eligible, key=lambda row: (-row["on_time"], row["name"]))[:2]
+    lowest = sorted(eligible, key=lambda row: (row["on_time"], row["name"]))[:2]
+    return [("Highest on-time rate", row) for row in highest] + [("Lowest on-time rate", row) for row in lowest]
+
+
+def _neighborhood_card(slot, row, city_median):
+    detail = f"{row['median_hours']:.1f} median hours" if row.get("median_hours") is not None else "median hours —"
+    if city_median is not None:
+        detail += f" · citywide {city_median:.1f}"
+    alert = " b311-kpi-alert" if row["on_time"] < TARGET else ""
+    st.html(f'<div class="b311-kpi{alert}"><div class="b311-kpi-label">{escape(slot)}</div>'
+            f'<div style="font-weight:700;margin-top:4px">{escape(row["name"])}</div>'
+            f'<div class="b311-kpi-value">{row["on_time"]:.1%}<span style="font-size:0.9rem;font-weight:600"> on time'
+            f'</span></div><div style="color:#58585B;font-size:0.9rem">{escape(detail)}</div></div>')
+
+
+def _glance(settings, kpis, pages):
+    """Citywide comparison cards. They never depend on the neighborhood picked above."""
+    header, link = st.columns([3, 1], vertical_alignment="bottom")
+    with header:
+        st.subheader("Neighborhoods at a glance")
+    with link:
+        _link(pages, "neighborhoods", "All neighborhoods →")
+    if settings is None:
+        ui.tag("placeholder", "No data source connected")
+        return
+    try:
+        source = analytics_for(settings)
+        slots = rank_neighborhoods(source.by_neighborhood(Filters()))
+        period = source.options()
+    except ServiceError as exc:
+        st.warning(str(exc))
+        return
+    if slots is None:
+        st.info("Not enough data to rank neighborhoods yet.")
+        return
+    city_median = kpis.get("median_hours") if kpis else None
+    for column, (slot, row) in zip(st.columns(4), slots):
+        with column:
+            _neighborhood_card(slot, row, city_median)
+    span = (f", {period['first']:%b %Y} to {period['last']:%b %d, %Y}"
+            if period.get("first") and period.get("last") else "")
+    st.caption(f"Share of requests closed by their target date{span}. Equal rates are listed alphabetically. "
+               f"Neighborhoods with fewer than {MIN_RATED:,} closed requests with a target date are not ranked. "
+               f"Red top edge = below {TARGET:.0%}.")
+    if settings.mode == "demo":
+        ui.tag("demo", "Demo figures, not live data")
 
 
 def render(settings=None, pages=None):
@@ -117,8 +184,7 @@ def render(settings=None, pages=None):
                 st.caption(f"Since Jan 2024 · latest data load {as_of['loaded_at']:%b %d, %Y} · "
                            f"newest request {as_of['latest_opened']:%b %d, %Y}")
 
-    st.subheader("Neighborhoods at a glance")
-    ui.tag("placeholder", "Neighborhood cards added in Phase 3")
+    _glance(settings, kpis, pages)
 
     st.subheader("Where to next")
     for column, (key, title, text) in zip(st.columns(len(ENTRY_CARDS)), ENTRY_CARDS):

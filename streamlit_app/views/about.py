@@ -1,6 +1,6 @@
-"""About page (placeholder): how the app is built and what it cannot tell you.
+"""About page: how the app is built and what it cannot tell you.
 
-Static text only. Follows the Round 3 About mockup; team and source links are filled in later.
+Static text only. Follows the Round 3 About mockup.
 """
 import streamlit as st
 
@@ -22,6 +22,10 @@ DEFINITIONS = {
     "Overdue": "Closed after, or still open past, the target date",
 }
 
+TEAM = ["Tzu-Chun (Andy) Chen", "Rita Feng", "Purnima Khemka", "Bill Odiase", "Yu-Jiun (Janice) Zou"]
+DATA_URL = "https://data.boston.gov/dataset/311-service-requests"
+REPO_URL = "https://github.com/yujiunzou/ba882-team5-boston311"
+
 LIMITATIONS = [
     "Legacy records are a frozen snapshot; their statuses are excluded from \"open now\" counts.",
     "Recent months look better than they will end up, because slow requests from those months are still open.",
@@ -36,8 +40,9 @@ def render(settings=None):
     ui.page_intro(
         "About · data and methodology",
         "How this app is built, and what it can't tell you",
-        "Boston 311 Insights is a BA882 student project that turns the City of Boston's public 311 data "
-        "into a weekly-refreshed warehouse, an overdue-risk model and a plain-language assistant.",
+        "Boston 311 Insights is a student project for BA882 Deploying Analytics Pipelines at Boston University "
+        "Questrom (Fall 2026). It turns the City of Boston's public 311 data into a weekly-refreshed warehouse, "
+        "an overdue-risk model and a plain-language assistant.",
     )
 
     st.subheader("From raw requests to this app")
@@ -55,8 +60,14 @@ def render(settings=None):
             st.markdown("**Main table:** `fct_service_requests` · **Refresh:** weekly")
         with st.container(border=True):
             st.subheader("The prediction model")
-            st.write("A classifier trained on past requests, using only details known when a request is created.")
-            ui.tag("placeholder", "Model details added in Phase 5")
+            st.write("An overdue-risk prediction model: it learns from past requests which ones missed their "
+                     "target close date, then gives each open request a score from 0 to 100% for how likely it "
+                     "is to run late. It uses only details known when a request is created: the service type and "
+                     "category, the neighborhood, how the request was reported, which 311 system it came from, and "
+                     "the month, weekday and hour it was opened (including whether it was a weekend).")
+            st.write("The team's training pipeline compares several candidate models on recent data they haven't "
+                     "seen, and the best one can replace the current model after it is approved and deployed. "
+                     "Every score on the Predictions page shows the model version, feature set and threshold it used.")
     with right:
         with st.container(border=True):
             st.subheader("Key definitions")
@@ -64,11 +75,24 @@ def render(settings=None):
                 st.markdown(f"**{term}:** {meaning}")
         with st.container(border=True):
             st.subheader("The AI assistant")
-            st.write("Gemini turns a question into one of a small set of approved, read-only queries. "
-                     "The app runs the query, shows the rows, and Gemini summarizes only those rows.")
+            st.write("Ask 311 answers one kind of question: how many requests are open, or open and past their "
+                     "target date, right now, broken down by department, neighborhood or service type. For example: "
+                     "\"Which neighborhoods have the most overdue open requests?\" Gemini picks one of a small set of "
+                     "approved, read-only queries; the app runs it on the latest data, shows the top groups, and "
+                     "Gemini summarizes only those rows. On the Predictions page, Gemini also writes short triage "
+                     "notes about the scored requests.")
+            st.write("It can't explain how 311 works, look up a single request, show past trends or make "
+                     "forecasts, and it can be wrong. Always check the table it shows. No addresses or request IDs "
+                     "are sent to Gemini.")
 
     st.subheader("Limitations")
     st.markdown("\n".join(f"- {item}" for item in LIMITATIONS))
 
     st.subheader("Sources and team")
-    ui.tag("placeholder", "Links and team names added later")
+    st.markdown(
+        f"**Data:** City of Boston, [311 Service Requests]({DATA_URL}) on the Analyze Boston open data portal "
+        "· **Coverage:** Jan 2024 onward  \n"
+        f"**Code:** [GitHub repository]({REPO_URL})  \n"
+        f"**Team 5:** {' · '.join(TEAM)}  \n"
+        "BA882 · Boston University Questrom · Fall 2026"
+    )
