@@ -133,9 +133,8 @@ class PromotionBranchTests(unittest.TestCase):
 class PromotionTransactionTests(unittest.TestCase):
 
     def setUp(self):
-        self.promote = load_function(
-            "promote_model_version"
-        )
+        self.promote = load_function("promote_model_version")
+        self.decide = load_function("promotion_decision")
 
         self.version = {
             "model_version_id": "test-version",
@@ -146,17 +145,10 @@ class PromotionTransactionTests(unittest.TestCase):
             "MLOPS_PROJECT_ID": "test-project",
             "MLOPS_DATASET": "test_dataset",
             "MLOPS_LOCATION": "us-central1",
-            "MLOPS_PROMOTION_MIN_TEST_F1": "0.35",
-            "MLOPS_PROMOTION_MIN_TEST_ROC_AUC": "0.75",
-            "MLOPS_PROMOTION_MIN_TEST_AP": "0.30",
         }
 
     def capture_query(self):
-        with patch.dict(
-            os.environ,
-            self.environment,
-            clear=True,
-        ):
+        with patch.dict(os.environ, self.environment, clear=True):
             with patch.object(bigquery, "Client") as factory:
                 client = Mock()
                 factory.return_value = client
@@ -164,14 +156,10 @@ class PromotionTransactionTests(unittest.TestCase):
                 result = self.promote(self.version)
 
                 self.assertEqual(result, "test-version")
-
                 client.query.assert_called_once()
 
                 query = client.query.call_args.args[0]
-
-                config = (
-                    client.query.call_args.kwargs["job_config"]
-                )
+                config = client.query.call_args.kwargs["job_config"]
 
                 parameters = {
                     p.name: p.value
@@ -180,126 +168,112 @@ class PromotionTransactionTests(unittest.TestCase):
 
                 return query, parameters
 
+    def decision(self, candidate, production):
+        with patch.dict(os.environ, self.environment, clear=True):
+            with patch.object(bigquery, "Client") as factory:
+                client = factory.return_value
+                client.query.side_effect = [
+                    Mock(result=Mock(return_value=candidate)),
+                    Mock(result=Mock(return_value=production)),
+                ]
+
+                return self.decide(self.version)
+
+    def test_first_model_promotion(self):
+        result = self.decision(
+            [Mock(dataset_id="d1", ap=0.44)], []
+        )
+        self.assertTrue(result["allowed"])
+
+    def test_improved_model(self):
+        result = self.decision(
+            [Mock(dataset_id="d1", ap=0.44)],
+            [Mock(dataset_id="d1", ap=0.40)],
+        )
+        self.assertTrue(result["allowed"])
+
+    def test_no_improvement(self):
+        for ap in [0.30, 0.44]:
+            result = self.decision(
+                [Mock(dataset_id="d1", ap=ap)],
+                [Mock(dataset_id="d1", ap=0.44)],
+            )
+            self.assertFalse(result["allowed"])
+
+    def test_different_dataset(self):
+        result = self.decision(
+            [Mock(dataset_id="d2", ap=0.60)],
+            [Mock(dataset_id="d1", ap=0.40)],
+        )
+        self.assertFalse(result["allowed"])
+
+    def test_invalid_ap(self):
+        for ap in [None, -0.1, 1.1, float("nan"), float("inf")]:
+            result = self.decision(
+                [Mock(dataset_id="d1", ap=ap)], []
+            )
+            self.assertFalse(result["allowed"])
+
+    def test_missing_candidate(self):
+        self.assertFalse(self.decision([], [])["allowed"])
+
+    def test_duplicate_candidate(self):
+        rows = [
+            Mock(dataset_id="d1", ap=0.44),
+            Mock(dataset_id="d1", ap=0.44),
+        ]
+        self.assertFalse(self.decision(rows, [])["allowed"])
+
+    def test_multiple_production_models(self):
+        result = self.decision(
+            [Mock(dataset_id="d1", ap=0.60)],
+            [
+                Mock(dataset_id="d1", ap=0.40),
+                Mock(dataset_id="d1", ap=0.45),
+            ],
+        )
+        self.assertFalse(result["allowed"])
+
     def test_parameterized_query(self):
         _, parameters = self.capture_query()
 
-        self.assertEqual(
-            parameters["run_id"], "test-run"
-        )
-
-        self.assertEqual(
-            parameters["version_id"], "test-version"
-        )
-
-        self.assertEqual(
-            parameters["model_id"], "test-model"
-        )
-
-        self.assertEqual(parameters["min_f1"], 0.35)
-        self.assertEqual(parameters["min_roc_auc"], 0.75)
-        self.assertEqual(parameters["min_ap"], 0.30)
-
-    def test_invalid_thresholds_block_query(self):
-        for field in [
-            "MLOPS_PROMOTION_MIN_TEST_F1",
-            "MLOPS_PROMOTION_MIN_TEST_ROC_AUC",
-            "MLOPS_PROMOTION_MIN_TEST_AP",
-        ]:
-            for value in [
-                None, "", "invalid",
-                "nan", "inf", "-inf",
-                "-0.1", "1.1",
-            ]:
-                with self.subTest(field=field, value=value):
-                    environment = self.environment.copy()
-
-                    if value is None:
-                        environment.pop(field)
-                    else:
-                        environment[field] = value
-
-                    with patch.dict(
-                        os.environ,
-                        environment,
-                        clear=True,
-                    ):
-                        with patch.object(
-                            bigquery, "Client"
-                        ) as factory:
-
-                            client = Mock()
-                            factory.return_value = client
-
-                            with self.assertRaises(
-                                AirflowFailException
-                            ):
-                                self.promote(self.version)
-
-                            client.query.assert_not_called()
-
-    def test_strict_metric_validation(self):
-        query, _ = self.capture_query()
-
-        for metric, parameter in [
-            ("f1", "min_f1"),
-            ("roc_auc", "min_roc_auc"),
-            ("average_precision", "min_ap"),
-        ]:
-            with self.subTest(metric=metric):
-                self.assertIn(
-                    f"JSON_TYPE(JSON_QUERY(test_metrics, '$.{metric}')) = 'number'",
-                    query,
-                )
-
-                self.assertIn(
-                    f"SAFE_CAST(JSON_VALUE(test_metrics, '$.{metric}') "
-                    f"AS FLOAT64) BETWEEN @{parameter} AND 1.0",
-                    query,
-                )
-
-    def test_independent_evaluation_required(self):
-        query, _ = self.capture_query()
-
-        for condition in [
-            "independent_evaluator IS NOT NULL",
-            "TRIM(independent_evaluator) != ''",
-            "LOWER(TRIM(independent_evaluator)) != 'ml-train-model'",
-            "promotion_approved=TRUE",
-            "independent_evaluation_status='success'",
-        ]:
-            self.assertIn(condition, query)
+        self.assertEqual(parameters["run_id"], "test-run")
+        self.assertEqual(parameters["version_id"], "test-version")
+        self.assertEqual(parameters["model_id"], "test-model")
 
     def test_candidate_identity(self):
         query, _ = self.capture_query()
 
-        self.assertIn(
-            "Expected exactly one training run",
-            query,
-        )
+        for condition in [
+            "mv.model_version_id = @version_id",
+            "mv.model_id = @model_id",
+            "mv.training_run_id = @run_id",
+            "mv.status = 'candidate'",
+            "tr.training_status = 'success'",
+        ]:
+            self.assertIn(condition, query)
 
-        self.assertIn(
-            "Candidate identity verification failed",
-            query,
-        )
+    def test_comparable_ap_required(self):
+        query, _ = self.capture_query()
 
-        self.assertIn("AND model_id=@model_id", query)
-        self.assertIn("AND training_run_id=@run_id", query)
-        self.assertIn("AND training_run_id = @run_id", query)
-        self.assertNotIn("AND run_id=@run_id", query)
-        self.assertNotIn("AND run_id = @run_id", query)
-        self.assertIn("WHERE run_id = @run_id", query)
-
-        self.assertLess(
-            query.index("Candidate identity verification failed"),
-            query.index("SET status='archived'"),
-        )
+        self.assertIn("old_run.dataset_id = new_run.dataset_id", query)
+        self.assertIn("$.average_precision", query)
+        self.assertIn("Promotion comparison failed", query)
 
     def test_transaction_boundaries(self):
         query, _ = self.capture_query()
 
         self.assertIn("BEGIN TRANSACTION;", query)
         self.assertIn("COMMIT TRANSACTION;", query)
-        self.assertIn("ASSERT @@row_count=1", query)
+        self.assertIn("ASSERT @@row_count = 1", query)
+        self.assertIn("SET status = 'archived'", query)
+        self.assertIn("SET status = 'production'", query)
+
+    def test_independent_evaluation_not_fabricated(self):
+        query, _ = self.capture_query()
+
+        self.assertNotIn("independent_evaluation_status =", query)
+        self.assertIn("Independent evaluation not performed", query)
 
 
 class RegistryMetadataTests(unittest.TestCase):

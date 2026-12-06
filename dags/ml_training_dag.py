@@ -27,6 +27,15 @@ from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 
+# Support local Airflow and versioned Astro DAG bundles.
+import sys
+from pathlib import Path
+
+DAG_DIR = str(Path(__file__).resolve().parent)
+
+if DAG_DIR not in sys.path:
+    sys.path.insert(0, DAG_DIR)
+
 from mlops.monthly_config import (
     MODEL_CONFIGURATIONS,
     resolve_training_window,
@@ -633,9 +642,7 @@ def ml_training_pipeline():
 
     @task
     def promotion_decision(version):
-        """Evaluate promotion once using independent test evidence."""
         from google.cloud import bigquery
-        from mlops.promotion import evaluate_promotion_gate
 
         project = required_env("MLOPS_PROJECT_ID")
         dataset = required_env("MLOPS_DATASET")
@@ -647,83 +654,62 @@ def ml_training_pipeline():
 
         query = f"""
         SELECT
-            test_metrics,
-            independent_evaluation_status,
-            independent_evaluator,
-            promotion_approved
-        FROM `{project}.{dataset}.training_run`
-        WHERE run_id = @run_id
-          AND training_status = 'success'
+            tr.dataset_id,
+            SAFE_CAST(JSON_VALUE(mv.metrics,
+                '$.average_precision') AS FLOAT64) AS ap
+        FROM `{project}.{dataset}.model_version` mv
+        JOIN `{project}.{dataset}.training_run` tr
+          ON mv.training_run_id = tr.run_id
+        WHERE mv.model_version_id = @version_id
+          AND mv.status = 'candidate'
+          AND tr.training_status = 'success'
         """
 
-        config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    "run_id", "STRING", version["run_id"]
-                )
-            ]
-        )
+        cfg = bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ScalarQueryParameter(
+                "version_id", "STRING",
+                version["model_version_id"]
+            )
+        ])
 
-        rows = list(
-            client.query(
-                query,
-                job_config=config,
-            ).result()
-        )
+        rows = list(client.query(query, job_config=cfg).result())
+
+        current = list(client.query(f"""
+            SELECT tr.dataset_id,
+                SAFE_CAST(JSON_VALUE(mv.metrics,
+                    '$.average_precision') AS FLOAT64) AS ap
+            FROM `{project}.{dataset}.model_version` mv
+            JOIN `{project}.{dataset}.training_run` tr
+              ON mv.training_run_id = tr.run_id
+            WHERE mv.model_id = 'boston311_overdue_prediction'
+              AND mv.status = 'production'
+        """).result())
+
+        allowed = False
+        reasons = []
 
         if len(rows) != 1:
-            gate = {
-                "allowed": False,
-                "reasons": [
-                    "Expected exactly one successful training run"
-                ],
-            }
-
+            reasons.append("Invalid candidate")
+        elif rows[0].ap is None or not 0 <= rows[0].ap <= 1:
+            reasons.append("Invalid validation AP")
+        elif not current:
+            allowed = True
+        elif len(current) != 1:
+            reasons.append("Invalid production registry")
+        elif rows[0].dataset_id != current[0].dataset_id:
+            reasons.append("Evaluation datasets are not comparable")
+        elif current[0].ap is not None and rows[0].ap > current[0].ap:
+            allowed = True
         else:
-            run = dict(rows[0])
-            metrics = run.get("test_metrics")
+            reasons.append("Validation AP did not improve")
 
-            if isinstance(metrics, str):
-                try:
-                    metrics = json.loads(metrics)
-                except (ValueError, TypeError):
-                    metrics = None
-
-            run["test_metrics"] = metrics
-
-            gate = evaluate_promotion_gate(
-                run,
-                {
-                    "f1": os.environ.get(
-                        "MLOPS_PROMOTION_MIN_TEST_F1"
-                    ),
-                    "roc_auc": os.environ.get(
-                        "MLOPS_PROMOTION_MIN_TEST_ROC_AUC"
-                    ),
-                    "average_precision": os.environ.get(
-                        "MLOPS_PROMOTION_MIN_TEST_AP"
-                    ),
-                },
-            )
-
-        decision = {
+        return {
             "model_version_id": version["model_version_id"],
             "run_id": version["run_id"],
-            "allowed": gate["allowed"],
-            "decision": (
-                "approved"
-                if gate["allowed"]
-                else "blocked"
-            ),
-            "reasons": gate["reasons"],
+            "allowed": allowed,
+            "decision": "approved" if allowed else "blocked",
+            "reasons": reasons,
         }
-
-        logger.info(
-            "Promotion decision: %s",
-            json.dumps(decision, sort_keys=True),
-        )
-
-        return decision
 
     @task
     def register_model_version(selection, registration):
@@ -742,7 +728,7 @@ def ml_training_pipeline():
           (model_version_id,model_id,training_run_id,artifact_path,metrics,status,created_at,
            promotion_approved,independent_evaluation_status,notes)
         VALUES (@version_id,@model_id,@run_id,@artifact,PARSE_JSON(@metrics),'candidate',
-          CURRENT_TIMESTAMP(),FALSE,'pending','Independent held-out evaluation required.')
+          CURRENT_TIMESTAMP(),FALSE,'pending','Candidate pending validation AP promotion decision.')
         """
         params = [
             bigquery.ScalarQueryParameter("version_id", "STRING", version_id),
@@ -780,88 +766,108 @@ def ml_training_pipeline():
 
     @task
     def promote_model_version(version):
-        """Promote only an independently evaluated and explicitly approved candidate."""
         from google.cloud import bigquery
-        project, dataset = required_env("MLOPS_PROJECT_ID"), required_env("MLOPS_DATASET")
-        client = bigquery.Client(project=project, location=required_env("MLOPS_LOCATION"))
-        from mlops.promotion import parse_threshold
 
-        minimums = {
-            "min_f1": parse_threshold(
-                os.environ.get("MLOPS_PROMOTION_MIN_TEST_F1")
-            ),
-            "min_roc_auc": parse_threshold(
-                os.environ.get("MLOPS_PROMOTION_MIN_TEST_ROC_AUC")
-            ),
-            "min_ap": parse_threshold(
-                os.environ.get("MLOPS_PROMOTION_MIN_TEST_AP")
-            ),
-        }
+        project = required_env("MLOPS_PROJECT_ID")
+        dataset = required_env("MLOPS_DATASET")
 
-        if any(value is None for value in minimums.values()):
-            raise AirflowFailException(
-                "Promotion thresholds must be finite numbers between 0 and 1"
-            )
+        client = bigquery.Client(
+            project=project,
+            location=required_env("MLOPS_LOCATION"),
+        )
+
         query = f"""
         BEGIN TRANSACTION;
 
         ASSERT (
             SELECT COUNT(*) = 1
-            FROM `{project}.{dataset}.training_run`
-            WHERE run_id = @run_id
-        ) AS 'Expected exactly one training run';
-        ASSERT (SELECT COUNT(*)=1 FROM `{project}.{dataset}.training_run`
-          WHERE run_id=@run_id AND training_status='success'
-            AND test_metrics IS NOT NULL AND independent_evaluation_status='success'
-            AND independent_evaluator IS NOT NULL
-            AND TRIM(independent_evaluator) != ''
-            AND LOWER(TRIM(independent_evaluator)) != 'ml-train-model'
-            AND promotion_approved=TRUE
-            AND JSON_TYPE(JSON_QUERY(test_metrics, '$.f1')) = 'number'
-            AND SAFE_CAST(JSON_VALUE(test_metrics, '$.f1') AS FLOAT64) BETWEEN @min_f1 AND 1.0
-            AND JSON_TYPE(JSON_QUERY(test_metrics, '$.roc_auc')) = 'number'
-            AND SAFE_CAST(JSON_VALUE(test_metrics, '$.roc_auc') AS FLOAT64) BETWEEN @min_roc_auc AND 1.0
-            AND JSON_TYPE(JSON_QUERY(test_metrics, '$.average_precision')) = 'number'
-            AND SAFE_CAST(JSON_VALUE(test_metrics, '$.average_precision') AS FLOAT64) BETWEEN @min_ap AND 1.0)
-          AS 'Evaluation, criteria, or approval gate failed';
+            FROM `{project}.{dataset}.model_version` mv
+            JOIN `{project}.{dataset}.training_run` tr
+              ON mv.training_run_id = tr.run_id
+            WHERE mv.model_version_id = @version_id
+              AND mv.model_id = @model_id
+              AND mv.training_run_id = @run_id
+              AND mv.status = 'candidate'
+              AND tr.training_status = 'success'
+              AND SAFE_CAST(JSON_VALUE(mv.metrics,
+                  '$.average_precision') AS FLOAT64)
+                  BETWEEN 0 AND 1
+        ) AS 'Invalid candidate';
+
         ASSERT (
-            SELECT COUNT(*) = 1
+            SELECT COUNT(*) <= 1
             FROM `{project}.{dataset}.model_version`
-            WHERE model_version_id = @version_id
-              AND model_id = @model_id
-              AND training_run_id = @run_id
-              AND status = 'candidate'
-        ) AS 'Candidate identity verification failed';
+            WHERE model_id = @model_id
+              AND status = 'production'
+        ) AS 'Invalid production registry';
+
+        ASSERT NOT EXISTS (
+            SELECT 1
+            FROM `{project}.{dataset}.model_version` current_mv
+            JOIN `{project}.{dataset}.training_run` old_run
+              ON current_mv.training_run_id = old_run.run_id
+            CROSS JOIN `{project}.{dataset}.model_version` candidate_mv
+            JOIN `{project}.{dataset}.training_run` new_run
+              ON candidate_mv.training_run_id = new_run.run_id
+            WHERE current_mv.model_id = @model_id
+              AND current_mv.status = 'production'
+              AND candidate_mv.model_version_id = @version_id
+              AND NOT COALESCE(
+                  old_run.dataset_id = new_run.dataset_id
+                  AND SAFE_CAST(JSON_VALUE(candidate_mv.metrics,
+                      '$.average_precision') AS FLOAT64)
+                    > SAFE_CAST(JSON_VALUE(current_mv.metrics,
+                      '$.average_precision') AS FLOAT64),
+                  FALSE
+              )
+        ) AS 'Promotion comparison failed';
 
         UPDATE `{project}.{dataset}.model_version`
-          SET status='archived' WHERE model_id=@model_id AND status='production';
-        UPDATE `{project}.{dataset}.model_version` v
-          SET status='production', promotion_approved=TRUE,
-            independent_evaluation_status='success',
-            independent_evaluator=(SELECT independent_evaluator
-              FROM `{project}.{dataset}.training_run` WHERE run_id=@run_id),
-            promoted_at=CURRENT_TIMESTAMP()
-          WHERE model_version_id=@version_id
-            AND model_id=@model_id
-            AND training_run_id=@run_id
-            AND status='candidate';
-        ASSERT @@row_count=1 AS 'Candidate version was not promoted';
+        SET status = 'archived'
+        WHERE model_id = @model_id
+          AND status = 'production';
+
+        UPDATE `{project}.{dataset}.model_version`
+        SET status = 'production',
+            promotion_approved = TRUE,
+            promoted_at = CURRENT_TIMESTAMP(),
+            notes = 'Promoted by validation AP policy for course project. Independent evaluation not performed.'
+        WHERE model_version_id = @version_id
+          AND model_id = @model_id
+          AND training_run_id = @run_id
+          AND status = 'candidate';
+
+        ASSERT @@row_count = 1
+          AS 'Candidate was not promoted';
+
         COMMIT TRANSACTION;
         """
+
         params = [
-            bigquery.ScalarQueryParameter("run_id", "STRING", version["run_id"]),
-            bigquery.ScalarQueryParameter("model_id", "STRING", MODEL["model_id"]),
-            bigquery.ScalarQueryParameter("version_id", "STRING", version["model_version_id"]),
-            bigquery.ScalarQueryParameter("min_f1", "FLOAT64", minimums["min_f1"]),
-            bigquery.ScalarQueryParameter("min_roc_auc", "FLOAT64", minimums["min_roc_auc"]),
-            bigquery.ScalarQueryParameter("min_ap", "FLOAT64", minimums["min_ap"]),
+            bigquery.ScalarQueryParameter(
+                "version_id", "STRING",
+                version["model_version_id"]
+            ),
+            bigquery.ScalarQueryParameter(
+                "run_id", "STRING", version["run_id"]
+            ),
+            bigquery.ScalarQueryParameter(
+                "model_id", "STRING", MODEL["model_id"]
+            ),
         ]
-        client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=params)).result()
+
+        client.query(
+            query,
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=params
+            ),
+        ).result()
+
         return version["model_version_id"]
 
     @task
     def skip_promotion(version):
-        logger.info("Keeping %s as a development candidate pending evaluation, criteria, and approval", version["model_version_id"])
+        logger.info("Keeping %s as a candidate: promotion criteria not met", version["model_version_id"])
 
     collected = collect_training_results(results)
 
