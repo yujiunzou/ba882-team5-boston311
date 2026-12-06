@@ -1,11 +1,14 @@
 """Home page (placeholder): the neighborhood-first landing page from Round 3 / Hybrid 1.
 
 The picker stores the choice in st.session_state["b311_neighborhood"] so the Neighborhoods
-page can read it. Live numbers come from BigQuery in Phase 3; until then they show as "—".
+page can read it. "Citywide at a glance" comes from services/analytics.py: live BigQuery figures in
+live mode, labelled demo figures in demo mode, and "—" when no data source is available.
 `pages` is an optional dict of st.Page objects that app.py passes in once navigation is wired up.
 """
 import streamlit as st
 
+from services.analytics import analytics_for
+from services.settings import ServiceError
 from views import ui
 
 SELECTED_KEY = "b311_neighborhood"
@@ -35,6 +38,24 @@ def _link(pages, key, label):
         st.caption("Link connected when navigation is added.")
 
 
+def _citywide(settings):
+    """Return (kpis, data_as_of, error) for the whole city; kpis is None when unavailable."""
+    if settings is None:
+        return None, None, None
+    try:
+        source = analytics_for(settings)
+        return source.kpis(), source.data_as_of(), None
+    except ServiceError as exc:
+        return None, None, str(exc)
+
+
+def _figures(kpis):
+    if not kpis:
+        return ["—"] * 4
+    return [f"{kpis['requests']:,}", f"{kpis['on_time']:.1%}" if kpis["on_time"] is not None else "—",
+            f"{kpis['median_hours']:.1f}" if kpis["median_hours"] is not None else "—", f"{kpis['open_now']:,}"]
+
+
 def render(settings=None, pages=None):
     ui.apply_styles()
     ui.page_intro(
@@ -62,10 +83,24 @@ def render(settings=None, pages=None):
     with right:
         with st.container(border=True):
             st.subheader("Citywide at a glance")
-            ui.kpi_card("Requests since Jan 2024", "—")
-            ui.kpi_card("Closed on time", "—")
-            ui.kpi_card("Median hours to close", "—")
-            ui.tag("placeholder", "Live numbers added in Phase 3")
+            kpis, as_of, error = _citywide(settings)
+            requests, on_time, median_hours, open_now = _figures(kpis)
+            first, second = st.columns(2)
+            with first:
+                ui.kpi_card("Requests opened", requests)
+                ui.kpi_card("Median hours to close", median_hours)
+            with second:
+                ui.kpi_card("Closed on time", on_time)
+                ui.kpi_card("Open right now", open_now)
+            if error:
+                st.warning(error)
+            elif settings is None:
+                ui.tag("placeholder", "No data source connected")
+            elif settings.mode == "demo":
+                ui.tag("demo", "Demo figures, not live data")
+            elif as_of and as_of.get("loaded_at"):
+                st.caption(f"Since Jan 2024 · latest data load {as_of['loaded_at']:%b %d, %Y} · "
+                           f"newest request {as_of['latest_opened']:%b %d, %Y}")
 
     st.subheader("Neighborhoods at a glance")
     ui.tag("placeholder", "Neighborhood cards added in Phase 3")
