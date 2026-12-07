@@ -1,0 +1,7 @@
+streamlit==1.68.0
+requests==2.34.2
+google-auth==2.63.2
+google-cloud-bigquery==3.47.1
+google-genai==3.7.0
+Authlib==1.9.11
+shapely==2.2.0

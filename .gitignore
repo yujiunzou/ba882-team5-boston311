@@ -46,3 +46,6 @@ dbt/target/
 dbt/logs/
 dbt/dbt_packages/
 dbt/.user.yml
+
+# Streamlit Community Cloud secrets and local development credentials
+**/.streamlit/secrets.toml
