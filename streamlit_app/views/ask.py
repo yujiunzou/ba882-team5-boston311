@@ -9,7 +9,6 @@ chooses for them), so they skip one Gemini call and still show their data when G
 """
 from html import escape
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -90,16 +89,37 @@ def _answer(settings, llm, question, example=False):
     return entry
 
 
+def evidence_table(frame, label, measure):
+    """The design's light table: group, Open, Overdue (numbers right-aligned, the measured column in bold)."""
+    head = (f'<tr><th>{escape(label)}</th><th class="num">Open</th><th class="num">Overdue</th></tr>')
+    rows = []
+    for record in frame.to_dict("records"):
+        cells = [f"<td>{escape(str(record[label]))}</td>"]
+        for column in ("Open", "Overdue"):
+            value = f"{int(record[column]):,}"
+            cells.append(f'<td class="num">{f"<strong>{value}</strong>" if column == measure else value}</td>')
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    return (f'<div class="b311-table-wrap"><table class="b311-table"><thead>{head}</thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
 def _bars(frame, label, measure):
-    chart = alt.Chart(frame).mark_bar(color=ui.RED if measure == "Overdue" else ui.BLUE, cornerRadiusEnd=3).encode(
-        x=alt.X(f"{measure}:Q", title=f"{measure} open requests" if measure == "Overdue" else "Open requests",
-                axis=alt.Axis(format="d", tickMinStep=1)),
-        y=alt.Y(f"{label}:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
-    ).properties(height=32 * len(frame) + 40)
-    st.altair_chart(chart, width="stretch")
+    """Blue bar list beside the table, as in the design: name, bar sized to the largest value, count."""
+    top = max(int(frame[measure].max()), 1)
+    st.html(f'<div class="b311-label" style="color:{ui.INK};text-transform:none;letter-spacing:0;font-size:14px">'
+            f'{"Overdue open requests" if measure == "Overdue" else "Open requests"}</div>')
+    ui.bar_rows([(record[label], int(record[measure]) / top, f"{int(record[measure]):,}", ui.BLUE)
+                 for record in frame.to_dict("records")])
 
 
-def _show(entry, settings):
+def _loaded_text(loaded):
+    try:
+        return f"{loaded:%b %d, %Y}"
+    except (TypeError, ValueError):
+        return str(loaded)
+
+
+def _show(entry, settings, index=0):
     st.html(f'<div class="b311-ask">{escape(entry["question"])}</div>')
     avatar, reply = st.columns([1, 14], gap="small")
     with avatar:
@@ -117,15 +137,18 @@ def _show(entry, settings):
             st.info("No fresh open requests were available for this query.")
             return
         if entry.get("text"):
-            st.caption(entry["source"])
-            st.markdown(entry["text"])
+            with st.container(key=f"b311answer_{index}"):
+                st.caption(entry["source"])
+                st.markdown(entry["text"])
         elif entry.get("warning"):
             st.warning(entry["warning"])
         label = GROUP_LABEL[entry["group"]]
         measure = "Overdue" if entry["metric"] == "overdue" else "Open"
-        with st.container(border=True):
-            st.markdown("**The data behind this answer**")
-            st.caption(f"BigQuery · fct_service_requests · loaded {entry['loaded']}")
+        with ui.card(f"evidence_{index}", top=True):
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                st.html('<div class="b311-evidence-title">The data behind this answer</div>')
+                st.space("stretch")
+                st.caption(f"BigQuery · fct_service_requests · loaded {_loaded_text(entry['loaded'])}")
             if entry["excluded"]:
                 st.warning(f"Excluded {entry['excluded']} open records with stale or missing load times.")
             if entry.get("unassigned"):
@@ -135,8 +158,11 @@ def _show(entry, settings):
                 st.warning("The latest load timestamp is stale or missing.")
             frame = pd.DataFrame(entry["evidence"]).rename(columns={
                 "group_name": label, "open_requests": "Open", "overdue_open_requests": "Overdue"})
-            st.dataframe(frame, hide_index=True, width="stretch")
-            _bars(frame, label, measure)
+            table, bars = st.columns([1.25, 1], gap="medium")
+            with table:
+                st.html(evidence_table(frame, label, measure))
+            with bars:
+                _bars(frame, label, measure)
         with st.expander("How this was answered"):
             how = ("This is a Try one example, so the app used its known plan" if entry.get("example")
                    else "Gemini read the question and chose")
@@ -164,6 +190,14 @@ CSS = """<style>
   color: #58585B; margin-top: 8px; }
 .b311-avatar { width: 34px; height: 34px; border-radius: 999px; background: #091F2F; color: #FFFFFF;
   display: flex; align-items: center; justify-content: center; font: 800 11px Montserrat, Arial, sans-serif; }
+[class*="st-key-b311answer_"] { background: #F7F9FB; border-radius: 4px 16px 16px 16px; padding: 14px 16px; gap: 6px; }
+[class*="st-key-b311answer_"] [data-testid="stCaptionContainer"] p { font: 700 12px Montserrat, Arial, sans-serif;
+  letter-spacing: 0.08em; text-transform: uppercase; color: #58585B; }
+[class*="st-key-b311answer_"] [data-testid="stMarkdownContainer"] p { font-size: 17px; line-height: 1.55; }
+[class*="st-key-b311cardtop_evidence"] { padding: 18px; gap: 14px; }
+.b311-evidence-title { font: 700 16px Montserrat, Arial, sans-serif; color: #0C2639; }
+.st-key-b311_chat [data-testid="stExpander"] details { background: #F7F9FB; border: 0; border-radius: 10px; }
+.st-key-b311_chat .b311-bar { min-width: 3px; }
 .b311-ask { margin-left: auto; max-width: 80%; width: fit-content; background: #1871BD; color: #FFFFFF;
   border-radius: 16px 16px 4px 16px; padding: 12px 16px; font-size: 17px; }
 </style>"""
@@ -195,7 +229,7 @@ def render(settings):
                         "or service type.")
             st.markdown("**Not yet**")
             st.caption("Past trends, resolution times, single requests, forecasts, \"why\" questions.")
-    with chat:
+    with chat, st.container(key="b311_chat"):
         question = None
         conversation = st.container()
         question = st.chat_input("Ask a question", max_chars=500)
@@ -205,5 +239,5 @@ def render(settings):
         with conversation:
             if not history:
                 st.info("Ask a question below, or pick one from Try one.")
-            for entry in history:
-                _show(entry, settings)
+            for index, entry in enumerate(history):
+                _show(entry, settings, index)

@@ -55,7 +55,7 @@ from views import neighborhoods
 class Broken:
     def _fail(self, *args, **kwargs):
         raise ServiceError("BigQuery read failed. Check credentials, dataset location and query budget.")
-    options = data_as_of = kpis = map_cells = _fail
+    options = data_as_of = kpis = map_cells = by_neighborhood = _fail
 
 st.session_state.setdefault("b311_neighborhood", "Dorchester")
 with patch.object(neighborhoods, "analytics_for", lambda settings: Broken()):
@@ -82,7 +82,7 @@ def test_neighborhood_live_figures_with_city_chips():
         assert value in html
     assert app.session_state["kpi_filters"] == ["Dorchester", ""]  # neighborhood, then citywide
     assert app.session_state["type_filter"] == "Dorchester"
-    assert "latest data load Nov 30, 2026" in app.caption[0].value
+    assert "latest data load Nov 30, 2026" in html and "<h2>Dorchester</h2>" in html  # name header, from the data
 
 
 def test_neighborhood_picker_uses_the_data_source_list():
@@ -95,8 +95,8 @@ def test_neighborhood_demo_shows_types_trend_and_demo_label():
     app = AppTest.from_string(DEMO).run()
     assert not app.exception
     assert "Demo figures, not live data" in _html(app)
-    assert len(app.dataframe) == 0  # top types are now a bar chart
-    assert len(_specs(app)) == 2  # top-types bars and the on-time trend
+    assert len(app.dataframe) == 0
+    assert len(_specs(app)) == 1  # the on-time trend; the top types are plain bar rows, as in the design
 
 
 def test_neighborhood_trend_has_a_labelled_80_percent_target_line():
@@ -125,11 +125,48 @@ def test_neighborhood_without_a_choice_asks_for_one():
 
 def test_top_types_are_blue_bars_sized_by_requests_with_labels():
     from views import ui
+    html = _html(AppTest.from_string(DEMO).run())
+    rows = html[html.index('<div class="b311-rows">'):]
+    assert rows.count('class="b311-row b311-row-wide b311-row-muted"') == 5
+    assert "width:100.0%;background:" + ui.BLUE in rows  # the most common type fills the track
+    assert "400 · 90.0% on time" in rows
+
+
+def test_tile_map_has_17_tiles_colored_from_the_data():
     app = AppTest.from_string(DEMO).run()
-    spec = next(spec for spec in _specs(app) if spec["layer"][0]["mark"]["type"] == "bar")
-    bar, text = spec["layer"]
-    assert bar["mark"]["color"] == ui.BLUE and bar["encoding"]["x"]["field"] == "requests"
-    assert text["encoding"]["text"]["field"] == "label"
+    tiles = [button for button in app.button if button.key and button.key.startswith("tile_")]
+    assert len(tiles) == 17
+    labels = {button.key: button.label for button in tiles}
+    assert labels["tile_allston_brighton"].endswith("**90.0%**")  # demo rate for Allston / Brighton
+    assert "No data" in labels["tile_hyde_park"]  # not in the demo data
+    assert labels["tile_dorchester"].startswith("**Dorchester ✓**")  # the selected neighborhood
+
+
+def test_clicking_a_tile_selects_that_neighborhood():
+    app = AppTest.from_string(DEMO).run()
+    app.button(key="tile_roxbury").click().run()
+    assert not app.exception
+    assert app.selectbox[0].value == "Roxbury"
+    assert app.session_state["b311_neighborhood"] == "Roxbury"
+    assert "<h2>Roxbury</h2>" in _html(app)
+
+
+def test_tile_bands_follow_the_design_legend():
+    from views.neighborhoods import tile_band
+    assert tile_band({"on_time": 0.909, "rated": 23572}) == "high"
+    assert tile_band({"on_time": 0.845, "rated": 85716}) == "mid"
+    assert tile_band({"on_time": 0.769, "rated": 18187}) == "low"
+    assert tile_band({"on_time": 0.99, "rated": 27}) == "none"  # too few rated requests
+    assert tile_band(None) == "none"
+
+
+def test_tiles_match_the_boundary_groups():
+    import json
+    from pathlib import Path
+    from views.neighborhoods import TILES
+    geo = json.loads((Path(__file__).resolve().parents[1] / "views" / "boston_neighborhoods.geojson").read_text())
+    groups = {feature["properties"]["neighborhood_group"] for feature in geo["features"]}
+    assert {name for name, *_ in TILES} == groups and len(TILES) == 17
 
 
 def test_volume_rank_chip():

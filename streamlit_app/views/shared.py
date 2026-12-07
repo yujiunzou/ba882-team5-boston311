@@ -16,15 +16,25 @@ def services(settings):
     return BigQueryData(settings, credentials=identity), predictor, llm
 
 
-def narrative(settings, llm, task, evidence, demo_text):
+def narrative_parts(settings, llm, task, evidence, demo_text):
+    """The same Gemini call as narrative(), returned as (source, text, warning) so a page can lay it out.
+
+    source says where the text came from; text is None when generation is off or failed (warning says why).
+    """
     if settings.provider == "off":
-        st.caption("AI generation is disabled.")
-    elif settings.mode == "demo":
-        st.caption("Scripted demo response")
-        st.text(demo_text)
-    else:
-        try:
-            st.caption("Gemini-generated interpretation")
-            st.text(llm.generate(task, evidence))
-        except ServiceError as exc:
-            st.warning(str(exc))
+        return "AI generation is disabled.", None, None
+    if settings.mode == "demo":
+        return "Scripted demo response", demo_text, None
+    try:
+        return "Gemini-generated interpretation", llm.generate(task, evidence), None
+    except ServiceError as exc:
+        return "Gemini-generated interpretation", None, str(exc)
+
+
+def narrative(settings, llm, task, evidence, demo_text):
+    source, text, warning = narrative_parts(settings, llm, task, evidence, demo_text)
+    st.caption(source)
+    if text:
+        st.text(text)
+    elif warning:
+        st.warning(warning)

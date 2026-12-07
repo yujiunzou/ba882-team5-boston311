@@ -25,6 +25,17 @@ def _html(app):
     return " ".join(block.value for block in app.get("html"))
 
 
+def _first_row(app):
+    """Cells of the first row of the evidence table, as {header: text}."""
+    import re
+    html = _html(app)
+    table = html[html.index('<table class="b311-table">'):]
+    headers = [re.sub("<[^>]+>", "", cell) for cell in re.findall(r"<th[^>]*>(.*?)</th>", table.split("</thead>")[0])]
+    first = re.search(r"<tbody><tr>(.*?)</tr>", table).group(1)
+    cells = [re.sub("<[^>]+>", "", cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", first)]
+    return dict(zip(headers, cells))
+
+
 def _live(monkeypatch, *answers):
     monkeypatch.setenv("OPS_MODE", "live")
     monkeypatch.setenv("OPS_DATASET", "boston311_case_dev")
@@ -57,7 +68,7 @@ def test_try_one_shows_question_answer_evidence_and_311_avatar():
     assert not app.exception
     html = _html(app)
     assert f'class="b311-ask">{FIRST}<' in html and 'class="b311-avatar">311<' in html
-    assert app.dataframe[0].value.iloc[0]["Neighborhood"] == "East Boston"
+    assert _first_row(app)["Neighborhood"] == "East Boston"
     assert any(caption.value == "Answer · sample response (demo mode)" for caption in app.caption)
 
 
@@ -89,7 +100,7 @@ def test_live_gemini_failure_keeps_the_evidence(monkeypatch):
     app = AppTest.from_function(live_page).run()
     app.chat_input[0].set_value(TYPED).run()
     assert not app.exception
-    assert app.dataframe[0].value.iloc[0]["Overdue"] == 2
+    assert _first_row(app)["Overdue"] == "2"
     assert any("Gemini unavailable" in warning.value for warning in app.warning)
 
 
@@ -130,7 +141,7 @@ def test_try_one_still_shows_its_data_when_gemini_is_busy(monkeypatch):
     app = AppTest.from_function(live_page).run()
     app.button[1].click().run()
     assert not app.exception
-    assert app.dataframe[0].value.iloc[0]["Open"] == 7  # the evidence appears even though Gemini failed
+    assert _first_row(app)["Open"] == "7"  # the evidence appears even though Gemini failed
     assert any("busy" in warning.value for warning in app.warning)
 
 
@@ -167,3 +178,13 @@ def test_neighborhood_answers_report_requests_without_a_location(monkeypatch):
     assert evidence["open_requests_without_a_usable_location"] == 12 and "location" in evidence["neighborhood_basis"]
     sql = client.query.call_args[0][0]
     assert "neighborhood_geo AS group_name" in sql and "neighborhood_boundaries" in sql and "WHERE assigned AND" in sql
+
+
+def test_evidence_table_and_bars_follow_the_design():
+    app = AppTest.from_function(demo_page).run()
+    app.button[0].click().run()
+    html = _html(app)
+    assert '<th class="num">Open</th><th class="num">Overdue</th>' in html  # light table, numbers right-aligned
+    assert "<strong>1</strong>" in html  # the measured column (Overdue) is bold
+    assert "Overdue open requests" in html and html.count('class="b311-row"') == 3  # one blue bar per group
+    assert html.count("b311-bar") >= 3

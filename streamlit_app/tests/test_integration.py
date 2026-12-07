@@ -22,7 +22,7 @@ def test_risk_flow():
     app = AppTest.from_function(risk_page).run()
     app.button[0].click().run()
     assert not app.exception
-    assert app.metric[0].value == "86.00%"
+    assert app.metric[0].value == "0.86"  # risk scores are shown from 0 to 1
     app.text_input[0].set_value("demo:1005")
     app.button[0].click().run()
     assert "ineligible" in app.error[0].value
@@ -32,7 +32,10 @@ def test_planning_flow():
     app = AppTest.from_function(planning_page).run()
     app.button[0].click().run()
     assert not app.exception
-    assert app.dataframe[0].value.iloc[0]["Request"] == "demo:1001"
+    html = " ".join(block.value for block in app.get("html"))
+    first_row = html[html.index("<tbody>"):html.index("</tr>", html.index("<tbody>"))]
+    assert "demo:1001" in first_row and "0.86" in first_row  # rank 1, with its risk score from 0 to 1
+    assert "Suggested review" in html
 
 
 def test_qa_flow():

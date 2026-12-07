@@ -38,3 +38,12 @@ def test_about_coverage_comes_from_the_data():
                               "about.render(SimpleNamespace(mode='demo'))").run()
     assert not app.exception
     assert "Coverage:** Jan 2024 to Nov 2026" in _text(app)
+
+
+def test_about_limitations_match_the_implementation():
+    text = _text(AppTest.from_string(PAGE).run())
+    assert "Figures refresh weekly, not live." in text
+    assert "Under 1 in 100 requests have no usable location" in text
+    assert "a High flag is not a prediction that a request will be late" in text
+    assert "answers may be unavailable when the AI service is busy" in text
+    assert "most High flags still close on time" not in text  # unverified for the deployed model

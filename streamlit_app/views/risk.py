@@ -8,7 +8,6 @@ from views.shared import narrative, services
 
 
 def render(settings):
-    st.title("Request Risk Analysis")
     st.write("Check whether an open request is at risk of missing its target close date.")
     _, predictor, llm = services(settings)
     with st.form("request"):
@@ -26,9 +25,10 @@ def render(settings):
     if is_stale(result.source_loaded_at, settings.freshness_hours):
         st.warning("The prediction source is stale or missing its load timestamp. Refresh the data before using the score.")
     score, classification, threshold = st.columns(3)
-    score.metric("Model score", f"{result.score:.2%}")
-    classification.metric("Classification", result.level)
-    threshold.metric("Registered threshold", f"{result.threshold:.2%}" if result.threshold is not None else "—")
+    # Scores are shown from 0 to 1, like the ranking table: they rank requests and are not an exact chance.
+    score.metric("Risk score", f"{result.score:.2f}")
+    classification.metric("Level", result.level)
+    threshold.metric("Registered threshold", f"{result.threshold:.2f}" if result.threshold is not None else "—")
     st.text(f"Request {result.key}  ·  Model {result.version}  ·  Feature set {result.feature_set}")
     st.text(f"Source loaded {result.source_loaded_at or 'Unknown'}  ·  Scored {result.predicted_at}")
     st.caption("The score reflects the model's estimate of overdue risk. No feature attributions are available.")
@@ -38,5 +38,5 @@ def render(settings):
             settings, llm,
             "Summarize the score relative to the registered threshold. Suggest a case review when appropriate.",
             {key: value for key, value in asdict(result).items() if key != "key"},
-            f"The fixture returned a score of {result.score:.2%}. Review the case status and deadline before prioritizing it.",
+            f"The fixture returned a score of {result.score:.2f}. Review the case status and deadline before prioritizing it.",
         )

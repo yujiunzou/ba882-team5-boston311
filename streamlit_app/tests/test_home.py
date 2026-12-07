@@ -61,7 +61,7 @@ def _cards(app):
 def test_home_without_settings_shows_dashes():
     app = AppTest.from_string("from views import home\nhome.render()").run()
     assert not app.exception
-    assert _cards(app).count('class="b311-kpi-value">—<') == 4
+    assert _cards(app).count('class="b311-glance-value">—<') == 4
 
 
 def test_home_demo_figures_are_labelled_demo():
@@ -84,7 +84,7 @@ def test_home_shows_a_warning_when_bigquery_fails():
     app = AppTest.from_string(BROKEN).run()
     assert not app.exception
     assert "BigQuery read failed" in app.warning[0].value
-    assert _cards(app).count('class="b311-kpi-value">—<') == 4
+    assert _cards(app).count('class="b311-glance-value">—<') == 4
 
 
 def test_home_picker_lists_neighborhoods_from_the_data_source():
@@ -118,7 +118,8 @@ def test_glance_cards_flag_rates_below_target():
 def test_glance_caption_uses_the_data_period():
     app = AppTest.from_string(LIVE).run()
     captions = " ".join(caption.value for caption in app.caption)
-    assert "Jan 2024 to Nov 29, 2026" in captions and "fewer than 1,000" in captions
+    assert "Jan 2024 – Nov 2026" in captions and "at least 1,000 rated requests" in captions
+    assert captions.startswith("Red top edge = below 80% closed on time.") or "Red top edge = below 80% closed on time." in captions
 
 
 def test_glance_cards_ignore_the_selected_neighborhood():
@@ -167,3 +168,32 @@ def test_home_header_and_caption_use_the_data_period():
     assert not app.exception
     assert "City of Boston 311 data · 2025–2026" in _cards(app)
     assert app.caption[0].value.startswith("Since Mar 2025 · latest data load")
+
+
+def test_home_intro_keeps_the_original_first_sentence():
+    html = _cards(AppTest.from_string(DEMO).run())
+    assert ("Every pothole, streetlight and missed pickup reported to 311 tells a story about city services. "
+            "See how quickly the city responds") in html
+
+
+def test_entry_cards_use_the_design_icons_and_text():
+    import base64
+    import re
+    from html import escape
+    html = _cards(AppTest.from_string(DEMO).run())
+    icons = [base64.b64decode(data).decode() for data in re.findall(r"data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)", html)]
+    assert len(icons) == 3
+    assert 'd="M6 34V6M6 34h28M12 26l7-8 6 5 9-11"' in icons[0]  # line chart, copied from F-Home.dc.html
+    assert '<circle cx="20" cy="21" r="13"></circle><path d="M20 13v8l6 4">' in icons[1]  # clock
+    assert 'd="M5 8h30v19H17l-8 7v-7H5z"' in icons[2]  # speech bubble
+    for text in ("Citywide trends, and how your neighborhood compares.",
+                 "A model flags open requests likely to miss their target date.",
+                 "Ask about today's open and overdue backlog in plain language."):
+        assert escape(text) in html
+
+
+def test_see_my_neighborhood_stays_disabled_until_a_choice():
+    app = AppTest.from_string(DEMO).run()
+    assert app.button[0].label == "See my neighborhood" and app.button[0].disabled
+    app.selectbox[0].select("Dorchester").run()
+    assert not app.button[0].disabled

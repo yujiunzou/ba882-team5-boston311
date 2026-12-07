@@ -53,7 +53,7 @@ def test_explore_demo_shows_labelled_figures_charts_and_tables():
     assert not app.exception
     assert ">1,200<" in _html(app) and "Demo figures, not live data" in _html(app)
     assert len(app.table) == 2  # category and department tables
-    assert len(_specs(app)) == 3  # monthly chart, highest and lowest neighborhood bars
+    assert len(_specs(app)) == 1  # the monthly chart (the neighborhood bars are plain rows, as in the design)
     assert [h.value for h in app.subheader][:2] == ["Requests per month", "By service category"]
 
 
@@ -102,29 +102,45 @@ def _chart_mark(app):
 def test_monthly_toggle_switches_between_volume_and_on_time():
     app = AppTest.from_string(DEMO).run()
     toggle = app.button_group[0]
-    assert toggle.value == "Volume" and len(_specs(app)) == 3
+    assert toggle.value == "Volume" and len(_specs(app)) == 1
     assert _chart_mark(app) == "area"  # stacked volume, as in the approved design
     toggle.set_value("% on time").run()
     assert not app.exception
-    assert len(_specs(app)) == 3 and _chart_mark(app) == "line"
+    assert len(_specs(app)) == 1 and _chart_mark(app) == "line"
 
 
-def _bar_specs(app):
-    return [spec for spec in _specs(app) if "layer" in spec and spec["layer"][0]["mark"]["type"] == "bar"]
-
-
-def test_neighborhood_comparison_has_bars_for_top_and_bottom_three():
+def test_monthly_chart_has_the_design_styling_and_keeps_its_data():
     app = AppTest.from_string(DEMO).run()
-    assert len(_bar_specs(app)) == 2  # highest and lowest blocks
-    assert [m.value for m in app.markdown if m.value in ("**Highest**", "**Lowest**")] == ["**Highest**", "**Lowest**"]
+    spec = _specs(app)[0]
+    assert spec["encoding"]["color"]["legend"] is None  # legend drawn below the chart, without a title
+    assert spec["encoding"]["y"]["title"] is None and spec["encoding"]["x"]["title"] is None
+    assert spec["config"]["axis"]["gridColor"] == "#E0E0E0"
+    assert spec["encoding"]["y"]["field"] == "requests" and spec["encoding"]["y"]["stack"] is True
+    html = _html(app)
+    assert "Legacy system" in html and "New system" in html
+    assert "The 2026 handover is the city's system migration" in html
+
+
+def test_neighborhood_comparison_has_rows_for_top_and_bottom_three():
+    html = _html(AppTest.from_string(DEMO).run())
+    rows = html[html.index('<div class="b311-rows">'):]
+    assert rows.index(">Highest<") < rows.index(">Lowest<")
+    assert rows.count('class="b311-row"') == 6
+    assert "Allston / Brighton" in rows and "90.0%" in rows
 
 
 def test_neighborhood_bars_are_red_below_80_percent():
     from views import ui
-    spec = _bar_specs(AppTest.from_string(DEMO).run())[0]
-    color = spec["layer"][0]["encoding"]["color"]
-    assert "on_time_pct < 80" in color["condition"]["test"]
-    assert color["condition"]["value"] == ui.RED and color["value"] == ui.BLUE
+    from views.explore import bar_rows
+    rows = bar_rows([{"name": "A", "on_time": 0.909}, {"name": "B", "on_time": 0.769}, {"name": "C", "on_time": None}])
+    assert rows[0] == ("A", 0.909, "90.9%", ui.BLUE)
+    assert rows[1][2:] == ("76.9%", ui.RED)
+    assert rows[2][2] == "—"
+
+
+def test_both_tables_explain_the_red_text():
+    app = AppTest.from_string(DEMO).run()
+    assert sum("Red = below 80% on time." in block.value for block in app.get("html")) == 2
 
 
 def test_neighborhood_comparison_is_hidden_for_one_neighborhood():
@@ -224,7 +240,7 @@ def test_tables_show_formatted_text_and_no_target_date():
              "on_time": 0.8431},
             {"name": "Bulk items", "requests": 1025, "open_now": None, "median_hours": None, "on_time": None}]
     table = table_frame(rows, "Department", ["requests", "open_now", "median_hours", "on_time"])
-    assert list(table.columns) == ["Department", "Requests", "Open now", "Median hours", "Closed on time"]
+    assert list(table.columns) == ["Department", "Requests", "Open", "Median hrs", "On time"]
     assert table.iloc[0].tolist() == ["Public Works Department (PWD)", "400,893", "20", "10.1", "84.3%"]
     assert table.iloc[1].tolist() == ["Bulk items", "1,025", "—", "—", "No target date"]
 
@@ -272,3 +288,25 @@ def test_short_tables_have_no_page_controls():
     app = AppTest.from_string(DEMO).run()
     assert not [b for b in app.button if b.label in ("‹ Previous", "Next ›")]  # demo tables have under 10 rows
     assert page_bounds(26, 5) == (2, 3, 20, 26) and page_bounds(0, 0) == (0, 1, 0, 0)
+
+
+def test_table_cells_below_target_are_bold_red():
+    from views import ui
+    from views.explore import late_rows, styled_page, table_frame
+    rows = [{"name": "Street Lights", "requests": 10, "median_hours": 1.0, "on_time": 0.569},
+            {"name": "Code Enforcement", "requests": 10, "median_hours": 1.0, "on_time": 0.988},
+            {"name": "Bulk items", "requests": 10, "median_hours": 1.0, "on_time": None}]
+    assert late_rows(rows) == [True, False, False]
+    table = table_frame(rows, "Category", ["requests", "median_hours", "on_time"])
+    html = styled_page(table, late_rows(rows), 0, 3).to_html()
+    assert html.count(ui.RED_TEXT) == 1 and "font-weight: 700" in html
+
+
+def test_neighborhood_rates_sit_above_the_map_with_a_citywide_chip():
+    app = AppTest.from_string(DEMO).run()
+    assert not app.exception
+    html = _html(app)
+    assert 'Citywide <strong>80.0%</strong>' in html  # the demo citywide on-time rate, same filters as the KPIs
+    headings = [h.value for h in app.subheader]
+    assert headings.index("Neighborhoods: closed on time") < headings.index("How do neighborhoods compare?")
+    assert html.count('<div class="b311-rows">') >= 2  # highest and lowest side by side

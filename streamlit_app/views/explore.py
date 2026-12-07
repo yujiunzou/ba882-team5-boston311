@@ -25,7 +25,7 @@ def _choice(label, options, all_label, current):
 
 
 def _filter_form(options, current):
-    with st.form("explore_filter_form", border=False):
+    with ui.panel("filters"), st.form("explore_filter_form", border=False):
         dates, neighborhood, category, department, system = st.columns([2, 2, 2, 2, 1.5])
         with dates:
             picked = st.date_input("Date opened", value=(current.start or options["first"], current.end or options["last"]),
@@ -76,10 +76,11 @@ def _hours(value):
 # long names and always fit its card (st.dataframe uses fixed-width columns that never wrap).
 COLUMNS = {
     "requests": ("Requests", _whole),
-    "open_now": ("Open now", _whole),
-    "median_hours": ("Median hours", _hours),
-    "on_time": ("Closed on time", lambda rate: ui.on_time_text(rate, suffix="")),
+    "open_now": ("Open", _whole),
+    "median_hours": ("Median hrs", _hours),
+    "on_time": ("On time", lambda rate: ui.on_time_text(rate, suffix="")),
 }
+TARGET_RATE = 0.80  # design rule: on-time rates below 80% are shown in bold red
 
 
 def table_frame(rows, name, columns):
@@ -93,6 +94,26 @@ def table_frame(rows, name, columns):
 
 
 PAGE_SIZE = 10  # rows per page, the same for both tables
+
+
+def late_rows(rows):
+    """True for each row whose on-time rate is below the 80% target (missing rates are not flagged)."""
+    rates = pd.DataFrame(rows, columns=["name", *COLUMNS])["on_time"]
+    return [rate is not None and not pd.isna(rate) and rate < TARGET_RATE for rate in rates]
+
+
+def styled_page(table, late, start, end):
+    """The visible rows as a Styler: the On time cell in bold red where the rate is below target."""
+    page = table.iloc[start:end]
+    flags = late[start:end]
+    header = COLUMNS["on_time"][0]
+
+    def red(column):
+        if column.name != header:
+            return [""] * len(column)
+        return [f"color: {ui.RED_TEXT}; font-weight: 700" if flag else "" for flag in flags]
+
+    return page.style.apply(red)
 
 
 def page_bounds(total, page, size=PAGE_SIZE):
@@ -122,7 +143,7 @@ def _table(rows, name, columns, key, filters):
     table = table_frame(rows, name, columns)
     state_key = f"explore_page_{key}"
     page, pages, start, end = page_bounds(len(table), current_page(state_key, filters))
-    st.table(table.iloc[start:end], hide_index=True, border="horizontal")
+    st.table(styled_page(table, late_rows(rows), start, end), hide_index=True, border="horizontal")
     if pages > 1:
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             st.caption(f"{start + 1}–{end} of {len(table)}")
@@ -133,75 +154,112 @@ def _table(rows, name, columns, key, filters):
 
 
 TARGET_PCT = 80  # design rule: red = below 80% closed on time
+SERIES = {"Legacy system": ui.LIGHT_BLUE, "New system": ui.BLUE}  # design colors for the two 311 systems
+MIGRATION_NOTE = "The 2026 handover is the city's system migration, not a change in demand."
 
 
-def _bars(rows):
-    """Neighborhood names with a horizontal bar and percentage for % closed on time, red below 80%."""
-    frame = pd.DataFrame(rows, columns=["name", *COLUMNS])
-    frame["on_time_pct"] = frame["on_time"] * 100
-    frame["label"] = frame["on_time_pct"].map(lambda value: f"{value:.1f}%")
-    order = list(frame["name"])  # keep the order the rows arrive in (highest first, or lowest first)
-    base = alt.Chart(frame).encode(y=alt.Y("name:N", sort=order, title=None, axis=alt.Axis(labelLimit=260)))
-    bars = base.mark_bar(cornerRadiusEnd=3).encode(
-        x=alt.X("on_time_pct:Q", title="% closed on time", scale=alt.Scale(domain=[0, 100])),
-        color=alt.condition(alt.datum.on_time_pct < TARGET_PCT, alt.value(ui.RED), alt.value(ui.BLUE)),
-        tooltip=[alt.Tooltip("name:N", title="Neighborhood"), alt.Tooltip("label:N", title="Closed on time")],
-    )
-    labels = base.mark_text(align="left", dx=4).encode(x="on_time_pct:Q", text="label:N")
-    st.altair_chart((bars + labels).properties(height=36 * len(frame) + 30), width="stretch")
+def bar_rows(rows):
+    """Design rows for Neighborhoods: closed on time: (name, share of the track, '90.9%', color), red below 80%."""
+    out = []
+    for row in rows:
+        rate = row["on_time"]
+        if rate is None or pd.isna(rate):
+            out.append((row["name"], 0, "—", ui.BLUE))
+            continue
+        out.append((row["name"], rate, f"{rate * 100:.1f}%", ui.RED if rate * 100 < TARGET_PCT else ui.BLUE))
+    return out
 
 
-def _figures(source, filters):
+def _legend():
+    squares = "".join(f'<span style="white-space:nowrap"><span style="color:{color}">■</span> {name}</span>'
+                      for name, color in SERIES.items())
+    st.html(f'<div style="display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:{ui.INTRO}">{squares}'
+            f'<span style="font-style:italic;color:{ui.MUTED}">{MIGRATION_NOTE}</span></div>')
+
+
+def monthly_chart(monthly, measure):
+    """The design's light chart: faint gridlines, no axis titles, design colors; the legend is drawn below in HTML.
+
+    The data, series and toggle are unchanged: Volume stacks requests by system; % on time draws one line per system.
+    """
+    colors = alt.Scale(domain=list(SERIES), range=list(SERIES.values()))
+    x = alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", labelAngle=0, grid=False, tickCount=6))
+    tooltip = [alt.Tooltip("month:T", title="Month", format="%b %Y"), alt.Tooltip("system:N", title="System")]
+    base = alt.Chart(monthly)
+    if measure == "% on time":
+        chart = base.mark_line(strokeWidth=2.5).encode(
+            x=x, y=alt.Y("closed_on_time_pct:Q", title=None),
+            color=alt.Color("system:N", scale=colors, legend=None),
+            tooltip=[*tooltip, alt.Tooltip("closed_on_time_pct:Q", title="% closed on time", format=".1f")])
+    else:
+        chart = base.mark_area().encode(
+            x=x, y=alt.Y("requests:Q", title=None, stack=True, axis=alt.Axis(format="~s")),
+            color=alt.Color("system:N", scale=colors, legend=None, sort=list(SERIES)),
+            order=alt.Order("system:N", sort="ascending"),
+            tooltip=[*tooltip, alt.Tooltip("requests:Q", title="Requests", format=",")])
+    return (chart.properties(height=260)
+            .configure_axis(gridColor=ui.BORDER, domain=False, tickColor=ui.BORDER, labelColor=ui.MUTED, labelFontSize=12)
+            .configure_view(stroke=None))
+
+
+def _figures(source, filters, pages=None):
     _kpi_row(source.kpis(filters))
 
-    with st.container(border=True):
-        st.subheader("Requests per month")
-        st.caption("Volume and % closed on time each month, legacy and new systems. The 2026 handover is the "
-                   "city's system migration, not a change in demand.")
-        # The toggle only changes which column is drawn; both come from the same cached query.
-        measure = st.segmented_control("Measure", ["Volume", "% on time"], default="Volume", required=True,
-                                       key="explore_measure", label_visibility="collapsed")
+    with ui.card("monthly"):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            ui.heading("Requests per month")
+            st.space("stretch")
+            # The toggle only changes which column is drawn; both come from the same cached query.
+            with st.container(key="b311toggle_monthly", width="content"):
+                measure = st.segmented_control("Measure", ["Volume", "% on time"], default="Volume", required=True,
+                                               key="explore_measure", label_visibility="collapsed")
         monthly = pd.DataFrame(source.monthly(filters))
         if monthly.empty:
             st.info("No requests match these filters.")
         else:
             monthly["system"] = monthly["system"].map({"legacy": "Legacy system", "new": "New system"})
             monthly["closed_on_time_pct"] = monthly["on_time"] * 100
-            if measure == "% on time":
-                st.line_chart(monthly, x="month", y="closed_on_time_pct", color="system", x_label="Month opened",
-                              y_label="% closed on time", height=300)
-            else:
-                st.area_chart(monthly, x="month", y="requests", color="system", stack=True,
-                              x_label="Month opened", y_label="Requests", height=300)
+            st.altair_chart(monthly_chart(monthly, measure), width="stretch")
+            _legend()
 
-    left, right = st.columns(2, gap="large")
-    with left, st.container(border=True):
-        st.subheader("By service category")
-        st.caption("Median hours to close and % closed on time for each category.")
-        _table(source.by_category(filters), "Service category", ["requests", "median_hours", "on_time"],
+    left, right = st.columns(2, gap="medium")
+    with left, ui.card("category"):
+        ui.heading("By service category")
+        _table(source.by_category(filters), "Category", ["requests", "median_hours", "on_time"],
                "category", filters)
-    with right, st.container(border=True):
-        st.subheader("By department")
-        st.caption("Requests, open now and % closed on time for each department.")
+        ui.note("Red = below 80% on time.")
+    with right, ui.card("department"):
+        ui.heading("By department")
         _table(source.by_department(filters), "Department", ["requests", "open_now", "on_time"],
                "department", filters)
+        ui.note("Red = below 80% on time.")
 
-    left, right = st.columns(2, gap="large")
-    with left, st.container(border=True):
-        st.subheader("Neighborhoods: closed on time")
+    # Neighborhoods: closed on time spans the width above the map: highest three | lowest three, citywide chip.
+    with ui.card("hood_bars"):
+        hoods = [] if filters.neighborhood else source.by_neighborhood(filters)
+        city = None if filters.neighborhood else source.kpis(filters)["on_time"]
+        with st.container(horizontal=True, vertical_alignment="center"):
+            ui.heading("Neighborhoods: closed on time")
+            st.space("stretch")
+            if city is not None:
+                with st.container(width="content"):
+                    st.html(f'<span class="b311-chip" style="white-space:nowrap">Citywide '
+                            f'<strong>{city * 100:.1f}%</strong></span>')
         if filters.neighborhood:
             # Comparing one neighborhood with itself is not useful, so skip the section (and its query).
             st.caption(f"Showing {filters.neighborhood} only. Choose \"All neighborhoods\" and apply "
                        "to compare neighborhoods.")
         else:
-            st.caption("Highest and lowest neighborhoods by on-time rate. Red = below 80% on time.")
-            hoods = source.by_neighborhood(filters)
-            st.markdown("**Highest**")  # stacked so the bars and percentages have the full card width
-            _bars(hoods[:3])
-            st.markdown("**Lowest**")
-            _bars(list(reversed(hoods[-3:])))
-    with right, st.container(border=True):
-        st.subheader("How do neighborhoods compare?")
+            high, low = st.columns(2, gap="large")
+            with high:
+                ui.bar_rows(["Highest", *bar_rows(hoods[:3])])
+            with low:
+                ui.bar_rows(["Lowest", *bar_rows(list(reversed(hoods[-3:])))])
+        if pages and "neighborhoods" in pages:
+            with st.container(key="b311link_hoods", width="content"):
+                st.page_link(pages["neighborhoods"], label="Open a neighborhood →")
+    with ui.card("map"):
+        st.subheader("How do neighborhoods compare?", anchor=False)
         st.caption("Each neighborhood colored by the measure you choose. Follows the date, category, "
                    "department and system filters above.")
         metric = st.segmented_control("Map measure", list(METRICS), format_func=METRICS.get, default="on_time",
@@ -209,7 +267,8 @@ def _figures(source, filters):
         # Always every neighborhood (a chosen neighborhood is outlined, not shown alone).
         neighborhood_map(source.by_neighborhood(replace(filters, neighborhood="")), metric, filters.neighborhood)
 
-def render(settings=None):
+
+def render(settings=None, pages=None):
     ui.apply_styles()
     ui.page_intro(
         "Explore Boston 311",
@@ -233,6 +292,6 @@ def render(settings=None):
             if as_of.get("loaded_at"):
                 st.caption(f"Latest data load {as_of['loaded_at']:%b %d, %Y} · "
                            f"newest request {as_of['latest_opened']:%b %d, %Y}")
-        _figures(source, current)
+        _figures(source, current, pages)
     except ServiceError as exc:
         st.warning(str(exc))
