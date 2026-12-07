@@ -88,3 +88,15 @@ def test_live_gemini_failure_keeps_the_evidence(monkeypatch):
     assert not app.exception
     assert app.dataframe[0].value.iloc[0]["Overdue"] == 2
     assert any("Gemini unavailable" in warning.value for warning in app.warning)
+
+
+def test_gemini_outage_is_a_warning_not_an_out_of_scope_reply(monkeypatch):
+    _live(monkeypatch)
+    llm = Mock()
+    llm.generate.side_effect = ServiceError("Gemini was unavailable. The underlying evidence is still available.")
+    monkeypatch.setattr(ask, "services", lambda settings: (None, None, llm))
+    app = AppTest.from_function(live_page).run()
+    app.button[0].click().run()
+    assert not app.exception
+    assert any("Gemini was unavailable" in w.value and "Try again in a minute" in w.value for w in app.warning)
+    assert not any("try Explore" in caption.value for caption in app.caption)

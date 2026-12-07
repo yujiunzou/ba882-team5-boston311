@@ -19,6 +19,14 @@ from services.settings import ServiceError
 from views import ui
 from views.shared import services
 
+# Rita's out-of-scope replies (services/assistant.py). Only these get the "try Explore" hint; any other
+# error, such as Gemini being busy, is shown as a warning so a supported question is never called out of scope.
+SCOPE_MESSAGES = {
+    "Ask about the current open or overdue backlog by department, neighborhood or service type.",
+    "The question did not map to a supported read-only backlog query.",
+    "Enter a question of 1 to 500 characters.",
+}
+
 TRY_ONE = [
     "Which neighborhoods have the most overdue open requests?",
     "Which departments have the most open requests?",
@@ -78,8 +86,11 @@ def _show(entry, settings):
         st.html('<div class="b311-avatar">311</div>')
     with reply:
         if "error" in entry:
-            st.markdown(entry["error"])
-            st.caption("For past months and trends, try Explore.")
+            if entry["error"] in SCOPE_MESSAGES:
+                st.markdown(entry["error"])
+                st.caption("For past months and trends, try Explore.")
+            else:
+                st.warning(f"{entry['error']} Try again in a minute.")
             return
         if not entry["evidence"]:
             st.info("No fresh open requests were available for this query.")

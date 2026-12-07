@@ -5,6 +5,7 @@ Static text only. Follows the Round 3 About mockup.
 import streamlit as st
 
 from views import ui
+from views.home import data_period
 
 PIPELINE = [
     ("1 · Collect", "Boston 311 data from the legacy and new systems, weekly via Airflow"),
@@ -33,6 +34,12 @@ LIMITATIONS = [
     "The model learned from requests that had already closed, and most high-risk flags still close on time.",
     "The assistant answers only a small set of backlog questions, and it can be wrong; always check the table it shows.",
 ]
+
+
+def _coverage(settings):
+    """'Jan 2024 to Nov 2026' from the first and last request dates in the data (cached options query)."""
+    first, last = data_period(settings)
+    return f"{first:%b %Y} to {last:%b %Y}" if first and last else "all available data"
 
 
 def render(settings=None):
@@ -91,7 +98,7 @@ def render(settings=None):
     st.subheader("Sources and team")
     st.markdown(
         f"**Data:** City of Boston, [311 Service Requests]({DATA_URL}) on the Analyze Boston open data portal "
-        "· **Coverage:** Jan 2024 onward  \n"
+        f"· **Coverage:** {_coverage(settings)}  \n"
         f"**Code:** [GitHub repository]({REPO_URL})  \n"
         f"**Team 5:** {' · '.join(TEAM)}  \n"
         "BA882 · Boston University Questrom · Fall 2026"
