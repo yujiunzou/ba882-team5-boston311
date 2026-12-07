@@ -5,6 +5,7 @@ Text passed to these helpers is escaped, so it is safe to show data values.
 """
 from html import escape
 
+import pandas as pd
 import streamlit as st
 
 NAVY = "#091F2F"       # Charles Blue: header, footer, card top edges
@@ -35,6 +36,10 @@ h1, h2, h3, .b311-eyebrow, .b311-brand {{ font-family: Montserrat, Arial, sans-s
 .b311-tag-proposed {{ background: #FFF4E5; color: #5C3800; }}
 .b311-tag-placeholder {{ background: #F2F2F2; color: {MUTED}; }}
 .b311-tag-demo {{ background: {TINT}; color: #0C2639; }}
+/* Layout: one centered content column on every page. 1160px is a maximum, not a fixed width */
+[data-testid="stMainBlockContainer"] {{ max-width: 1160px; margin-left: auto; margin-right: auto; padding: 4rem clamp(16px, 3vw, 32px) 3rem; }}
+[data-testid="stMainBlockContainer"] h1 {{ font-size: clamp(2rem, 1.2rem + 2.6vw, 2.75rem); }}
+@media (max-width: 640px) {{ .st-key-b311_header {{ padding: 10px 12px; gap: 2px 4px !important; }} }}
 </style>
 """
 
@@ -78,3 +83,16 @@ def tag(kind, text=None):
     """Small label: kind is 'proposed', 'placeholder' or 'demo'."""
     css = _TAG_CLASSES.get(kind, "b311-tag-placeholder")
     st.html(f'<span class="b311-tag {css}">{escape(text or kind)}</span>')
+
+
+def on_time_text(rate, suffix=" on time"):
+    """'84.3% on time', or 'No target date' when the rate is missing (None or NaN).
+
+    Pass suffix="" for a table column that is already headed "Closed on time".
+
+    A rate is missing when none of the closed requests had a target date (for example, a service type
+    the city sets no deadline for), so an on-time share cannot be computed.
+    """
+    if rate is None or pd.isna(rate):
+        return "No target date"
+    return f"{rate:.1%}{suffix}"
