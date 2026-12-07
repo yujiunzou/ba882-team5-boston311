@@ -21,6 +21,7 @@ class Settings:
     llm_model: str
     freshness_hours: int
     max_bytes: int
+    llm_fallback_model: str = ""  # optional second Gemini model, used only when the first returns 429
 
     @classmethod
     def from_env(cls):
@@ -36,8 +37,9 @@ class Settings:
             url = urlsplit(endpoint)
             if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project):
                 raise ServiceError("Set a valid BigQuery project ID.")
-            if not re.fullmatch(r"boston311_[a-zA-Z0-9_]+_dev", dataset):
-                raise ServiceError("Set OPS_DATASET to your isolated boston311_<name>_dev dataset.")
+            # Production (read-only from the app) or an isolated developer dataset; nothing else.
+            if not re.fullmatch(r"boston311_analytics|boston311_[a-zA-Z0-9_]+_dev", dataset):
+                raise ServiceError("Set OPS_DATASET to boston311_analytics or your isolated boston311_<name>_dev dataset.")
             if endpoint and (url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment):
                 raise ServiceError("Set an HTTPS development prediction URL without credentials or query parameters.")
             if provider == "demo":
@@ -51,4 +53,5 @@ class Settings:
         return cls(mode, project, location, dataset, endpoint,
                    os.getenv("OPS_PREDICTION_AUDIENCE") or endpoint,
                    os.getenv("OPS_IMPERSONATE_SERVICE_ACCOUNT", ""), provider,
-                   os.getenv("OPS_LLM_MODEL", ""), hours, max_bytes)
+                   os.getenv("OPS_LLM_MODEL", ""), hours, max_bytes,
+                   os.getenv("OPS_LLM_FALLBACK_MODEL", "").strip())

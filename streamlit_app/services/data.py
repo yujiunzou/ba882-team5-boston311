@@ -2,7 +2,7 @@ from services.settings import ServiceError
 
 GROUPS = {
     "department": "department_name",
-    "neighborhood": "neighborhood_group",
+    "neighborhood": "neighborhood_geo",  # by request location (dbt), the same as Home, Explore and Neighborhoods
     "service_type": "service_type_std",
 }
 
@@ -34,7 +34,7 @@ class BigQueryData:
 
     def candidates(self, limit, department):
         return self._query(
-            f"""SELECT service_request_key, department_name, neighborhood_group,
+            f"""SELECT service_request_key, department_name, neighborhood_geo,
                        service_type_std, target_close_at, _loaded_at AS source_loaded_at
                 FROM `{self.table}`
                 WHERE is_status_current IS TRUE AND is_closed IS FALSE
@@ -55,10 +55,19 @@ class BigQueryData:
         if group not in GROUPS or metric not in {"open", "overdue"}:
             raise ServiceError("Choose a supported group and metric.")
         column = GROUPS[group]
+        # Neighborhoods: only the 17 with a City boundary count as neighborhoods; requests without a usable
+        # location ('(unknown)', 'Boston (unspecified)') are counted separately, never shown as a neighborhood.
+        if group == "neighborhood":
+            boundaries = f"{self.settings.project}.{self.settings.dataset}.neighborhood_boundaries"
+            assigned = "known.name IS NOT NULL"
+            join = (f"LEFT JOIN (SELECT DISTINCT neighborhood_group AS name FROM `{boundaries}`) AS known "
+                    f"ON known.name = {column}")
+        else:
+            assigned, join = "TRUE", ""
         return self._query(
             f"""WITH current_open AS (
-                  SELECT {column} AS group_name, target_close_at, _loaded_at
-                  FROM `{self.table}`
+                  SELECT {column} AS group_name, target_close_at, _loaded_at, {assigned} AS assigned
+                  FROM `{self.table}` {join}
                   WHERE is_status_current IS TRUE AND is_closed IS FALSE
                     AND NULLIF(TRIM(case_status), '') IS NOT NULL
                     AND (@department = '' OR department_name = @department)
@@ -67,13 +76,15 @@ class BigQueryData:
                          COUNT(*) AS open_requests,
                          COUNTIF(target_close_at < CURRENT_DATETIME('America/New_York')) AS overdue_open_requests
                   FROM current_open
-                  WHERE TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), _loaded_at, SECOND)
+                  WHERE assigned AND TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), _loaded_at, SECOND)
                         BETWEEN 0 AND @freshness_seconds
                   GROUP BY group_name
                 ), freshness AS (
                   SELECT MAX(_loaded_at) AS source_loaded_at,
                          COUNTIF(_loaded_at IS NULL OR TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), _loaded_at, SECOND)
-                                 NOT BETWEEN 0 AND @freshness_seconds) AS excluded_for_freshness
+                                 NOT BETWEEN 0 AND @freshness_seconds) AS excluded_for_freshness,
+                         COUNTIF(NOT assigned AND TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), _loaded_at, SECOND)
+                                 BETWEEN 0 AND @freshness_seconds) AS unassigned_open_requests
                   FROM current_open
                 )
                 SELECT *

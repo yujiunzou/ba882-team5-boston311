@@ -69,10 +69,13 @@ def test_out_of_scope_question_is_answered_in_the_conversation():
     assert any("try Explore" in caption.value for caption in app.caption)
 
 
+TYPED = "Which departments have the most overdue requests?"
+
+
 def test_live_answer_uses_gemini_once_and_keeps_it(monkeypatch):
     client, llm = _live(monkeypatch, "Public Works has the most overdue open requests.")
     app = AppTest.from_function(live_page).run()
-    app.button[0].click().run()
+    app.chat_input[0].set_value(TYPED).run()  # a typed question: Gemini plans it, then summarizes
     assert not app.exception
     assert any(block.value == "Public Works has the most overdue open requests." for block in app.markdown)
     assert any(c.value == "Answer · written by Gemini from the data below" for c in app.caption)
@@ -84,7 +87,7 @@ def test_live_answer_uses_gemini_once_and_keeps_it(monkeypatch):
 def test_live_gemini_failure_keeps_the_evidence(monkeypatch):
     client, llm = _live(monkeypatch, ServiceError("Gemini unavailable."))
     app = AppTest.from_function(live_page).run()
-    app.button[1].click().run()
+    app.chat_input[0].set_value(TYPED).run()
     assert not app.exception
     assert app.dataframe[0].value.iloc[0]["Overdue"] == 2
     assert any("Gemini unavailable" in warning.value for warning in app.warning)
@@ -96,7 +99,71 @@ def test_gemini_outage_is_a_warning_not_an_out_of_scope_reply(monkeypatch):
     llm.generate.side_effect = ServiceError("Gemini was unavailable. The underlying evidence is still available.")
     monkeypatch.setattr(ask, "services", lambda settings: (None, None, llm))
     app = AppTest.from_function(live_page).run()
-    app.button[0].click().run()
+    app.chat_input[0].set_value(TYPED).run()  # the planning call itself fails
     assert not app.exception
     assert any("Gemini was unavailable" in w.value and "Try again in a minute" in w.value for w in app.warning)
     assert not any("try Explore" in caption.value for caption in app.caption)
+
+
+def test_every_try_one_example_has_a_valid_known_plan():
+    from services.data import GROUPS
+    assert set(ask.KNOWN_PLANS) == set(ask.TRY_ONE)
+    for group, metric in ask.KNOWN_PLANS.values():
+        assert group in GROUPS and metric in ("open", "overdue")
+
+
+def test_try_one_skips_the_planning_call_and_says_so(monkeypatch):
+    client, llm = _live(monkeypatch)
+    llm.generate.side_effect = ["Public Works leads the open backlog."]  # only the summary call
+    app = AppTest.from_function(live_page).run()
+    app.button[1].click().run()
+    assert not app.exception
+    assert llm.generate.call_count == 1 and client.query.call_count == 1
+    assert any(block.value == "Public Works leads the open backlog." for block in app.markdown)
+    assert any("Try one example, so the app used its known plan" in block.value for block in app.markdown)
+
+
+def test_try_one_still_shows_its_data_when_gemini_is_busy(monkeypatch):
+    from services.assistant import BUSY
+    client, llm = _live(monkeypatch)
+    llm.generate.side_effect = ServiceError(BUSY)
+    app = AppTest.from_function(live_page).run()
+    app.button[1].click().run()
+    assert not app.exception
+    assert app.dataframe[0].value.iloc[0]["Open"] == 7  # the evidence appears even though Gemini failed
+    assert any("busy" in warning.value for warning in app.warning)
+
+
+def test_backup_model_is_noted_on_the_answer(monkeypatch):
+    client, llm = _live(monkeypatch)
+    llm.generate.side_effect = ["Public Works leads."]
+    llm.last_model = "gemini-backup"
+    app = AppTest.from_function(live_page).run()
+    app.button[1].click().run()
+    assert any("backup model" in caption.value for caption in app.caption)
+
+
+def test_configuration_errors_are_not_told_to_try_again(monkeypatch):
+    from services.assistant import NOT_ALLOWED
+    _live(monkeypatch)
+    llm = Mock()
+    llm.generate.side_effect = ServiceError(NOT_ALLOWED)
+    monkeypatch.setattr(ask, "services", lambda settings: (None, None, llm))
+    app = AppTest.from_function(live_page).run()
+    app.chat_input[0].set_value(TYPED).run()
+    assert any(w.value == NOT_ALLOWED for w in app.warning)
+
+
+def test_neighborhood_answers_report_requests_without_a_location(monkeypatch):
+    client, llm = _live(monkeypatch)
+    client.query.return_value.result.return_value = [
+        dict(group_name="Dorchester", open_requests=9, overdue_open_requests=4, source_loaded_at=None,
+             excluded_for_freshness=0, unassigned_open_requests=12)]
+    llm.generate.side_effect = ["Dorchester leads."]
+    app = AppTest.from_function(live_page).run()
+    app.button[0].click().run()
+    assert any("12 open requests have no usable location" in c.value for c in app.caption)
+    evidence = llm.generate.call_args[0][1]
+    assert evidence["open_requests_without_a_usable_location"] == 12 and "location" in evidence["neighborhood_basis"]
+    sql = client.query.call_args[0][0]
+    assert "neighborhood_geo AS group_name" in sql and "neighborhood_boundaries" in sql and "WHERE assigned AND" in sql

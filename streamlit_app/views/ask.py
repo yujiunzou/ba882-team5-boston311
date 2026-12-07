@@ -4,7 +4,8 @@ The assistant itself is Rita's: services.assistant.question_plan lets Gemini cho
 query, services.data.aggregate runs it, and Gemini summarizes the same evidence with the same task as
 views/assistant.py. This page only changes how the question, answer and evidence are laid out. Each answer
 is stored in the session, so redrawing the page never calls Gemini or BigQuery again.
-No neighborhood filter here by design.
+No neighborhood filter here by design. The Try one examples use their known plans (the same plans Gemini
+chooses for them), so they skip one Gemini call and still show their data when Gemini is busy.
 """
 from html import escape
 
@@ -12,7 +13,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from services.assistant import question_plan
+from services.assistant import RETRY_LATER, question_plan
 from services.data import GROUPS
 from services.prediction import is_stale
 from services.settings import ServiceError
@@ -32,24 +33,37 @@ TRY_ONE = [
     "Which departments have the most open requests?",
     "Which service types are most overdue right now?",
 ]
+# Known plans for the Try one examples: exactly what Gemini's planner returns for them (verified with
+# gemini-3.5-flash-lite and gemini-3.8-flash), so these clicks need no planning call. Typed questions,
+# even identical ones, are still planned by Gemini.
+KNOWN_PLANS = {
+    TRY_ONE[0]: ("neighborhood", "overdue"),
+    TRY_ONE[1]: ("department", "open"),
+    TRY_ONE[2]: ("service_type", "overdue"),
+}
+NEIGHBORHOOD_BASIS = "Neighborhoods are assigned by request location using the City of Boston's neighborhood boundaries."
 HISTORY = "ask_history"
 GROUP_LABEL = {"department": "Department", "neighborhood": "Neighborhood", "service_type": "Service type"}
 TASK = ("Answer the selected backlog breakdown using these counts. Mention ties and exclusions when present. "
         "The rows contain only the top groups and open requests with fresh load timestamps.")
 
 
-def _answer(settings, llm, question):
+def _answer(settings, llm, question, example=False):
     """Run Rita's flow once and keep the result, so redrawing the page never calls Gemini again."""
     try:
-        group, metric = question_plan(question, llm, settings.mode == "demo")
+        if example:
+            group, metric = KNOWN_PLANS[question]
+        else:
+            group, metric = question_plan(question, llm, settings.mode == "demo")
         data, _, _ = services(settings)
         rows = data.aggregate(group, metric)
     except ServiceError as exc:
         return {"question": question, "error": str(exc)}
     evidence = [{key: row[key] for key in ("group_name", "open_requests", "overdue_open_requests")}
                 for row in rows if row["group_name"] is not None]
-    entry = {"question": question, "group": group, "metric": metric, "evidence": evidence,
+    entry = {"question": question, "group": group, "metric": metric, "evidence": evidence, "example": example,
              "excluded": rows[0]["excluded_for_freshness"] if rows else 0,
+             "unassigned": (rows[0].get("unassigned_open_requests") or 0) if rows and group == "neighborhood" else 0,
              "loaded": rows[0]["source_loaded_at"] if rows else None}
     if not evidence:
         entry["text"] = None
@@ -61,10 +75,16 @@ def _answer(settings, llm, question):
         entry["text"], entry["source"] = (f"The leading group in this demo table is {top['group_name']} with "
                                           f"{count} {metric} requests."), "Answer · sample response (demo mode)"
     else:
+        facts = {"group": group, "metric": metric, "rows": evidence, "excluded_for_freshness": entry["excluded"]}
+        if group == "neighborhood":
+            facts.update(neighborhood_basis=NEIGHBORHOOD_BASIS,
+                         open_requests_without_a_usable_location=entry["unassigned"])
         try:
-            entry["text"] = llm.generate(TASK, {"group": group, "metric": metric, "rows": evidence,
-                                                "excluded_for_freshness": entry["excluded"]})
-            entry["source"] = "Answer · written by Gemini from the data below"
+            entry["text"] = llm.generate(TASK, facts)
+            used = getattr(llm, "last_model", None)
+            backup = isinstance(used, str) and used != settings.llm_model
+            entry["source"] = ("Answer · written by Gemini (backup model, the main model was busy) from the data below"
+                               if backup else "Answer · written by Gemini from the data below")
         except ServiceError as exc:
             entry["text"], entry["warning"] = None, str(exc)
     return entry
@@ -90,7 +110,8 @@ def _show(entry, settings):
                 st.markdown(entry["error"])
                 st.caption("For past months and trends, try Explore.")
             else:
-                st.warning(f"{entry['error']} Try again in a minute.")
+                st.warning(f"{entry['error']} Try again in a minute." if entry["error"] in RETRY_LATER
+                           else entry["error"])
             return
         if not entry["evidence"]:
             st.info("No fresh open requests were available for this query.")
@@ -107,6 +128,9 @@ def _show(entry, settings):
             st.caption(f"BigQuery · fct_service_requests · loaded {entry['loaded']}")
             if entry["excluded"]:
                 st.warning(f"Excluded {entry['excluded']} open records with stale or missing load times.")
+            if entry.get("unassigned"):
+                st.caption(f"{entry['unassigned']:,} open requests have no usable location, so they are not "
+                           "assigned to a neighborhood and are not counted above.")
             if is_stale(entry["loaded"], settings.freshness_hours):
                 st.warning("The latest load timestamp is stale or missing.")
             frame = pd.DataFrame(entry["evidence"]).rename(columns={
@@ -114,8 +138,11 @@ def _show(entry, settings):
             st.dataframe(frame, hide_index=True, width="stretch")
             _bars(frame, label, measure)
         with st.expander("How this was answered"):
-            st.markdown(f"Gemini read the question and chose: group by **{label.lower()}**, "
-                        f"measure **{entry['metric']}**.")
+            how = ("This is a Try one example, so the app used its known plan" if entry.get("example")
+                   else "Gemini read the question and chose")
+            st.markdown(f"{how}: group by **{label.lower()}**, measure **{entry['metric']}**.")
+            if entry["group"] == "neighborhood":
+                st.markdown(NEIGHBORHOOD_BASIS + " Only the 17 neighborhoods with a City boundary are listed.")
             st.markdown("The app ran a fixed, read-only query (SELECT only, 1 GB limit). Gemini never writes SQL.")
             st.markdown("Gemini summarized only the rows shown above.")
             st.code(f"SELECT {GROUPS[entry['group']]}, COUNT(*) AS open_requests,\n"
@@ -162,7 +189,7 @@ def render(settings):
         with st.container(key="b311_try"):
             for index, question in enumerate(TRY_ONE):
                 if st.button(question, key=f"try_{index}"):
-                    history.append(_answer(settings, llm, question))
+                    history.append(_answer(settings, llm, question, example=True))
         with st.container(key="b311_can"):
             st.markdown("**What it can answer**  \nCurrent open or overdue counts by department, neighborhood "
                         "or service type.")

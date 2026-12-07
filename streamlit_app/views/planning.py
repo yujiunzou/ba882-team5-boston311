@@ -43,7 +43,7 @@ def render(settings):
         row = by_key[prediction.key]
         rows.append({
             "Rank": index, "Request": prediction.key, "Score": prediction.score,
-            "Department": row["department_name"], "Neighborhood": row["neighborhood_group"],
+            "Department": row["department_name"], "Neighborhood": row["neighborhood_geo"],
             "Service type": row["service_type_std"], "Target close": str(row["target_close_at"]),
         })
     st.dataframe(rows, hide_index=True, width="stretch",

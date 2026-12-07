@@ -123,11 +123,19 @@ def test_valid_llm_plan():
     assert question_plan("Which service types have the most open requests?", llm, False) == ("service_type", "open")
 
 
-def test_live_rejects_shared_dataset(monkeypatch):
+@pytest.mark.parametrize("dataset", ["boston311", "boston311_mlops", "boston311_analytics_copy", ""])
+def test_live_rejects_other_shared_datasets(monkeypatch, dataset):
     monkeypatch.setenv("OPS_MODE", "live")
-    monkeypatch.setenv("OPS_DATASET", "boston311_analytics")
+    monkeypatch.setenv("OPS_DATASET", dataset)
     with pytest.raises(ServiceError, match="isolated"):
         Settings.from_env()
+
+
+def test_live_accepts_the_production_dataset(monkeypatch):
+    monkeypatch.setenv("OPS_MODE", "live")
+    monkeypatch.setenv("OPS_DATASET", "boston311_analytics")
+    monkeypatch.setenv("OPS_LLM_PROVIDER", "vertex")
+    assert Settings.from_env().dataset == "boston311_analytics"
 
 
 def test_live_assistant_without_prediction_endpoint(monkeypatch):

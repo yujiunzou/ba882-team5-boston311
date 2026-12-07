@@ -21,7 +21,7 @@ class DemoData:
         now = datetime.now(timezone.utc)
         ordered = sorted(FIXTURES.items(), key=lambda item: item[1][4])
         return [
-            dict(service_request_key=key, department_name=dept, neighborhood_group=area,
+            dict(service_request_key=key, department_name=dept, neighborhood_geo=area,
                  service_type_std=service, target_close_at=now + timedelta(hours=hours),
                  source_loaded_at=now)
             for key, (dept, area, service, _, hours) in ordered
@@ -42,7 +42,7 @@ class DemoData:
         now = datetime.now(timezone.utc)
         return [
             dict(group_name=name, open_requests=opened[name], overdue_open_requests=overdue[name],
-                 source_loaded_at=now, excluded_for_freshness=0)
+                 source_loaded_at=now, excluded_for_freshness=0, unassigned_open_requests=0)
             for name in sorted(opened, key=lambda name: (-primary[name], name))
         ]
 
