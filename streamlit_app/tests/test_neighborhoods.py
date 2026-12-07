@@ -30,6 +30,9 @@ class Recording(DemoAnalytics):
         assert filters.neighborhood == ""  # the rank chip compares with every neighborhood
         return [{"name": "Roxbury", "requests": 76848}, {"name": "Dorchester", "requests": 117789},
                 {"name": "Allston / Brighton", "requests": 80632}]
+    def map_cells(self, filters, cell=0.002):
+        st.session_state["map_filter"] = (filters.neighborhood, cell)
+        return super().map_cells(filters, cell)
     def by_service_type(self, filters, limit=5):
         st.session_state["type_filter"] = filters.neighborhood
         return super().by_service_type(filters, limit)
@@ -52,7 +55,7 @@ from views import neighborhoods
 class Broken:
     def _fail(self, *args, **kwargs):
         raise ServiceError("BigQuery read failed. Check credentials, dataset location and query budget.")
-    options = data_as_of = kpis = _fail
+    options = data_as_of = kpis = map_cells = _fail
 
 st.session_state.setdefault("b311_neighborhood", "Dorchester")
 with patch.object(neighborhoods, "analytics_for", lambda settings: Broken()):
@@ -136,3 +139,12 @@ def test_volume_rank_chip():
     assert volume_rank(rows, "A") == "#2 of 3 neighborhoods by requests"  # ties ordered by name
     assert volume_rank(rows, "B") == "#3 of 3 neighborhoods by requests"
     assert volume_rank(rows, "Unknown") is None
+
+
+def test_neighborhood_map_shows_the_selected_neighborhood():
+    app = AppTest.from_string(LIVE).run()
+    assert not app.exception
+    assert app.session_state["map_filter"] == ("Dorchester", 0.002)
+    assert len(app.get("deck_gl_json_chart")) == 1
+    assert "PROPOSED" not in _html(app).upper().replace("B311-TAG-PROPOSED", "")
+    assert any("without a usable location are not shown" in c.value for c in app.caption)

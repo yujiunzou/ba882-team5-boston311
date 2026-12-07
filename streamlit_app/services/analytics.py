@@ -25,6 +25,9 @@ OPEN_NOW = "COUNTIF(NOT is_closed AND is_status_current)"
 OPEN_PAST_TARGET = ("COUNTIF(NOT is_closed AND is_status_current "
                     "AND target_close_at < CURRENT_DATETIME('America/New_York'))")
 
+# Boston's bounding box. Requests outside it or without coordinates are left off the maps (about 0.4%).
+LOCATED = "latitude BETWEEN 42.22 AND 42.41 AND longitude BETWEEN -71.20 AND -70.98"
+
 WHERE = """(@start_date IS NULL OR opened_date >= @start_date)
   AND (@end_date IS NULL OR opened_date <= @end_date)
   AND (@neighborhood = '' OR neighborhood_group = @neighborhood)
@@ -124,6 +127,26 @@ class BigQueryAnalytics:
             filters.params(),
         )[0]
 
+    def map_cells(self, filters=Filters(), cell=0.002):
+        """Requests grouped into squares about `cell` degrees of latitude tall (0.002 is roughly 220 m).
+
+        One row per square: its center, request count, on-time rate and rated count. Grouping in BigQuery
+        keeps the map to a few thousand dots at most. `unlocated` (the same on every row) counts the
+        matching requests left off the map because they have no usable Boston location.
+        """
+        return self._rows(
+            f"""WITH base AS (
+                  SELECT latitude, longitude, is_closed, has_target, is_overdue
+                  FROM {self.prefix}.fct_service_requests` WHERE {WHERE})
+                SELECT ROUND(latitude / @cell) * @cell AS lat,
+                       ROUND(longitude / (@cell * 1.35)) * (@cell * 1.35) AS lon,
+                       COUNT(*) AS requests, {ON_TIME} AS on_time, {RATED} AS rated,
+                       (SELECT COUNTIF(NOT COALESCE({LOCATED}, FALSE)) FROM base) AS unlocated
+                FROM base WHERE {LOCATED}
+                GROUP BY lat, lon""",
+            (*filters.params(), ("cell", "FLOAT64", cell)),
+        )
+
     def monthly(self, filters=Filters()):
         return self._rows(
             f"""SELECT DATE_TRUNC(opened_date, MONTH) AS month, source_system AS system,
@@ -202,6 +225,12 @@ class DemoAnalytics:
     def on_time_trend(self, filters=Filters()):
         return [{"month": date(2026, month, 1), "requests": 100 + month, "on_time": 0.75 + (month % 4) / 50}
                 for month in range(1, 12)]
+
+    def map_cells(self, filters=Filters(), cell=0.002):
+        # A small fictional grid around central Boston, so the maps render in demo mode.
+        return [{"lat": 42.33 + 0.01 * row, "lon": -71.08 + 0.012 * col, "requests": 40 + 15 * row + 9 * col,
+                 "on_time": 0.70 + 0.04 * ((row + col) % 5), "rated": 30, "unlocated": 4}
+                for row in range(4) for col in range(4)]
 
 
 def analytics_for(settings):

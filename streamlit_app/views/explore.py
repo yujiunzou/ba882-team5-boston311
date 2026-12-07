@@ -11,6 +11,7 @@ import streamlit as st
 from services.analytics import SYSTEMS, Filters, analytics_for
 from services.settings import ServiceError
 from views import ui
+from views.maps import request_map
 
 APPLIED_KEY = "explore_filters"
 ALL = {"neighborhood": "All neighborhoods", "category": "All categories", "department": "All departments"}
@@ -144,8 +145,10 @@ def _figures(source, filters):
             _bars(list(reversed(hoods[-3:])))
     with right, st.container(border=True):
         st.subheader("Map of requests")
-        st.caption("Density of request locations, colored by on-time rate.")
-        ui.tag("proposed", "Proposed")
+        st.caption("Where requests come from, colored by on-time rate. Follows the filters above.")
+        # Finer squares when one neighborhood is selected; coarser citywide keeps the dot count small.
+        cell, meters = (0.002, 220) if filters.neighborhood else (0.004, 440)
+        request_map(source.map_cells(filters, cell=cell), meters)
 
 
 def render(settings=None):

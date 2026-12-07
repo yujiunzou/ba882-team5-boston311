@@ -135,3 +135,17 @@ def test_neighborhood_comparison_is_hidden_for_one_neighborhood():
     assert app.session_state["neighborhood_queries"] == 1  # no comparison query for one neighborhood
     assert any("Showing Dorchester only" in caption.value for caption in app.caption)
     assert len(app.dataframe) == 2  # category and department tables remain
+
+
+def test_explore_map_follows_the_filters():
+    app = AppTest.from_string(DEMO).run()
+    assert not app.exception
+    assert len(app.get("deck_gl_json_chart")) == 1
+    assert "Proposed" not in _html(app).replace("b311-tag-proposed", "")
+    assert any("without a usable location are not shown" in c.value for c in app.caption)
+
+
+def test_map_dot_colors():
+    from views.maps import BLUE, GREY, RED, dot_color
+    assert dot_color(0.79, 50) == RED and dot_color(0.80, 50) == BLUE
+    assert dot_color(0.5, 9) == GREY and dot_color(None, 50) == GREY

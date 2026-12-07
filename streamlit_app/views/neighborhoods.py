@@ -12,6 +12,7 @@ import streamlit as st
 from services.analytics import Filters, analytics_for
 from services.settings import ServiceError
 from views import ui
+from views.maps import request_map
 from views.home import SELECTED_KEY, data_period, neighborhood_names, since_label
 
 NEXT_STEPS = [
@@ -156,8 +157,14 @@ def render(settings=None, pages=None):
 
     with st.container(border=True):
         st.subheader(f"Requests across {choice}")
-        st.caption("Request locations, highlighting requests that ran late.")
-        ui.tag("proposed", "Proposed")
+        st.caption("Request locations, highlighting where requests ran late.")
+        if settings is None:
+            ui.tag("placeholder", "No data source connected")
+        else:
+            try:
+                request_map(analytics_for(settings).map_cells(Filters(neighborhood=choice), cell=0.002), 220)
+            except ServiceError as exc:
+                st.warning(str(exc))
 
     st.subheader(f"Next steps for {choice}")
     for column, (key, label) in zip(st.columns(len(NEXT_STEPS)), NEXT_STEPS):

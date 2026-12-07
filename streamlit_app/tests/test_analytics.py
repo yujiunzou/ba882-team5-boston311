@@ -119,3 +119,18 @@ def test_on_time_trend_is_monthly_across_both_systems():
     assert "DATE_TRUNC(opened_date, MONTH) AS month" in sql and "GROUP BY month" in sql
     assert "source_system AS system" not in sql
     assert recorder.calls[0].params["neighborhood"] == "Roxbury"
+
+
+def test_map_cells_group_located_requests_with_the_filters():
+    recorder = Recorder()
+    BigQueryAnalytics(SETTINGS, runner=recorder).map_cells(Filters(neighborhood="Dorchester"), cell=0.002)
+    call = recorder.calls[0]
+    assert "latitude BETWEEN 42.22 AND 42.41 AND longitude BETWEEN -71.20 AND -70.98" in call.sql
+    assert "ROUND(latitude / @cell) * @cell" in call.sql and "GROUP BY lat, lon" in call.sql
+    assert call.params["neighborhood"] == "Dorchester" and call.params["cell"] == 0.002
+    assert call.max_bytes == 1_000_000_000
+
+
+def test_demo_map_cells_have_every_field():
+    rows = DemoAnalytics().map_cells()
+    assert rows and {"lat", "lon", "requests", "on_time", "rated", "unlocated"} <= set(rows[0])
