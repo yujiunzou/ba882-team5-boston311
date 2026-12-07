@@ -2,8 +2,10 @@
 
 Every figure comes from services/analytics.py: live BigQuery queries on the dbt marts in live mode,
 labelled demo figures in demo mode. Filters apply only when "Apply filters" is clicked, so changing
-dropdowns does not run a query each time. The map stays a proposed placeholder by agreement.
+dropdowns does not run a query each time. The map colors each neighborhood by a chosen measure.
 """
+from dataclasses import replace
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -11,7 +13,7 @@ import streamlit as st
 from services.analytics import SYSTEMS, Filters, analytics_for
 from services.settings import ServiceError
 from views import ui
-from views.maps import request_map
+from views.maps import METRICS, neighborhood_map
 
 APPLIED_KEY = "explore_filters"
 ALL = {"neighborhood": "All neighborhoods", "category": "All categories", "department": "All departments"}
@@ -62,19 +64,72 @@ def _kpi_row(kpis):
             ui.kpi_card(label, value)
 
 
+def _whole(value):
+    return "—" if value is None or pd.isna(value) else f"{int(value):,}"
+
+
+def _hours(value):
+    return "—" if value is None or pd.isna(value) else f"{value:.1f}"
+
+
+# Column header and text format for each figure. Values are formatted as text so st.table can wrap
+# long names and always fit its card (st.dataframe uses fixed-width columns that never wrap).
 COLUMNS = {
-    "requests": st.column_config.NumberColumn("Requests", format="localized"),
-    "open_now": st.column_config.NumberColumn("Open now", format="localized"),
-    "median_hours": st.column_config.NumberColumn("Median hours", format="%.1f"),
-    "on_time": st.column_config.NumberColumn("Closed on time", format="percent"),
+    "requests": ("Requests", _whole),
+    "open_now": ("Open now", _whole),
+    "median_hours": ("Median hours", _hours),
+    "on_time": ("Closed on time", lambda rate: ui.on_time_text(rate, suffix="")),
 }
 
 
-def _table(rows, name, columns):
-    """Show only the requested columns, with readable headers and number formats."""
-    frame = pd.DataFrame(rows, columns=["name", *COLUMNS]).rename(columns={"name": name})[[name, *columns]]
-    st.dataframe(frame, hide_index=True, width="stretch",
-                 column_config={key: COLUMNS[key] for key in columns})
+def table_frame(rows, name, columns):
+    """The table as text: a name column plus the requested figures, in the order the rows arrive."""
+    frame = pd.DataFrame(rows, columns=["name", *COLUMNS])
+    table = pd.DataFrame({name: frame["name"]})
+    for key in columns:
+        header, fmt = COLUMNS[key]
+        table[header] = frame[key].map(fmt)
+    return table
+
+
+PAGE_SIZE = 10  # rows per page, the same for both tables
+
+
+def page_bounds(total, page, size=PAGE_SIZE):
+    """Clamp a page number and return (page, pages, first row, end row) for slicing."""
+    pages = max(1, -(-total // size))
+    page = min(max(page, 0), pages - 1)
+    return page, pages, page * size, min(total, (page + 1) * size)
+
+
+def current_page(state_key, filters):
+    """The remembered page for this table, or the first page when the filters have changed."""
+    stored = st.session_state.get(state_key)
+    return stored[1] if stored and stored[0] == filters else 0
+
+
+def _go_to(state_key, filters, page):
+    st.session_state[state_key] = (filters, page)
+
+
+@st.fragment
+def _table(rows, name, columns, key, filters):
+    """A static table that fits its card at any width, shown 10 rows at a time.
+
+    Long names wrap instead of being cut off. Previous / Next rerun only this table (a fragment),
+    not the whole page, and new filters start again at the first page. No rows are dropped.
+    """
+    table = table_frame(rows, name, columns)
+    state_key = f"explore_page_{key}"
+    page, pages, start, end = page_bounds(len(table), current_page(state_key, filters))
+    st.table(table.iloc[start:end], hide_index=True, border="horizontal")
+    if pages > 1:
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.caption(f"{start + 1}–{end} of {len(table)}")
+            st.button("‹ Previous", key=f"{state_key}_prev", type="tertiary", disabled=page == 0,
+                      on_click=_go_to, args=(state_key, filters, page - 1))
+            st.button("Next ›", key=f"{state_key}_next", type="tertiary", disabled=page == pages - 1,
+                      on_click=_go_to, args=(state_key, filters, page + 1))
 
 
 TARGET_PCT = 80  # design rule: red = below 80% closed on time
@@ -123,11 +178,13 @@ def _figures(source, filters):
     with left, st.container(border=True):
         st.subheader("By service category")
         st.caption("Median hours to close and % closed on time for each category.")
-        _table(source.by_category(filters), "Service category", ["requests", "median_hours", "on_time"])
+        _table(source.by_category(filters), "Service category", ["requests", "median_hours", "on_time"],
+               "category", filters)
     with right, st.container(border=True):
         st.subheader("By department")
         st.caption("Requests, open now and % closed on time for each department.")
-        _table(source.by_department(filters), "Department", ["requests", "open_now", "on_time"])
+        _table(source.by_department(filters), "Department", ["requests", "open_now", "on_time"],
+               "department", filters)
 
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True):
@@ -144,12 +201,13 @@ def _figures(source, filters):
             st.markdown("**Lowest**")
             _bars(list(reversed(hoods[-3:])))
     with right, st.container(border=True):
-        st.subheader("Map of requests")
-        st.caption("Where requests come from, colored by on-time rate. Follows the filters above.")
-        # Finer squares when one neighborhood is selected; coarser citywide keeps the dot count small.
-        cell, meters = (0.002, 220) if filters.neighborhood else (0.004, 440)
-        request_map(source.map_cells(filters, cell=cell), meters)
-
+        st.subheader("How do neighborhoods compare?")
+        st.caption("Each neighborhood colored by the measure you choose. Follows the date, category, "
+                   "department and system filters above.")
+        metric = st.segmented_control("Map measure", list(METRICS), format_func=METRICS.get, default="on_time",
+                                      required=True, key="explore_map_metric", label_visibility="collapsed")
+        # Always every neighborhood (a chosen neighborhood is outlined, not shown alone).
+        neighborhood_map(source.by_neighborhood(replace(filters, neighborhood="")), metric, filters.neighborhood)
 
 def render(settings=None):
     ui.apply_styles()

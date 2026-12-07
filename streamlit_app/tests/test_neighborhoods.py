@@ -141,10 +141,78 @@ def test_volume_rank_chip():
     assert volume_rank(rows, "Unknown") is None
 
 
-def test_neighborhood_map_shows_the_selected_neighborhood():
+def _deck(app):
+    import json
+    return json.loads(app.get("deck_gl_json_chart")[0].proto.json)
+
+
+def test_hotspot_map_shows_squares_and_the_outline_of_the_selected_neighborhood():
     app = AppTest.from_string(LIVE).run()
     assert not app.exception
     assert app.session_state["map_filter"] == ("Dorchester", 0.002)
-    assert len(app.get("deck_gl_json_chart")) == 1
+    assert [h.value for h in app.subheader if "slow" in h.value] == ["Where in Dorchester is service slow?"]
+    layers = _deck(app)["layers"]
+    assert [layer["@@type"] for layer in layers] == ["PolygonLayer", "GeoJsonLayer"]
+    assert layers[1]["data"]["features"][0]["properties"]["neighborhood_group"] == "Dorchester"
     assert "PROPOSED" not in _html(app).upper().replace("B311-TAG-PROPOSED", "")
     assert any("without a usable location are not shown" in c.value for c in app.caption)
+    assert "20% (target)" in _html(app)  # legend for % closed late
+
+
+def test_hotspot_switch_shows_open_past_target():
+    app = AppTest.from_string(LIVE).run()
+    late = len(_deck(app)["layers"][0]["data"])
+    next(group for group in app.button_group if "% closed late" in group.options).set_value("backlog").run()
+    assert not app.exception
+    backlog = _deck(app)["layers"][0]["data"]
+    assert len(backlog) != late and all(square["backlog"] != "0" for square in backlog)
+    assert any("Squares with none are hidden" in c.value for c in app.caption)
+
+
+def test_hotspot_colors_run_from_blue_through_light_to_red():
+    from views.maps import RAMP, ramp_color
+    assert ramp_color(0)[:3] == list(RAMP[0][1]) and ramp_color(1)[:3] == list(RAMP[2][1])
+    assert ramp_color(0.5)[:3] == list(RAMP[1][1]) and ramp_color(7)[:3] == list(RAMP[2][1])
+
+
+def test_hotspot_hides_squares_with_too_little_data():
+    from views.maps import hotspot_cells
+    rows = [{"lat": 42.3, "lon": -71.06, "requests": 50, "rated": 40, "closed_late": 8, "open_past_target": 0},
+            {"lat": 42.31, "lon": -71.06, "requests": 12, "rated": 19, "closed_late": 1, "open_past_target": 3}]
+    late, labels = hotspot_cells(rows, "late", 0.002)
+    assert len(late) == 1 and late[0]["late"] == "20% of 40" and labels[1] == "20% (target)"
+    backlog, _ = hotspot_cells(rows, "backlog", 0.002)
+    assert len(backlog) == 1 and backlog[0]["backlog"] == "3"
+
+
+def test_hotspot_without_a_boundary_zooms_to_its_squares():
+    from views.maps import _view, hotspot_cells
+    rows = [{"lat": 42.33, "lon": -71.16, "requests": 30, "rated": 25, "closed_late": 2, "open_past_target": 1}]
+    squares, _ = hotspot_cells(rows, "late", 0.002)
+    view = _view([p for s in squares for p in s["polygon"]])
+    assert abs(view.latitude - 42.33) < 0.001 and 10 <= view.zoom <= 15
+
+
+def test_hotspot_squares_are_trimmed_to_the_boundary():
+    from shapely.geometry import Polygon, shape
+    from views.maps import boundaries, hotspot_cells
+    outline = next(f for f in boundaries()["features"] if f["properties"]["neighborhood_group"] == "Dorchester")
+    boundary = shape(outline["geometry"]).buffer(0)
+    edge = boundary.exterior.coords[0] if boundary.geom_type == "Polygon" else boundary.geoms[0].exterior.coords[0]
+    rows = [{"lat": edge[1], "lon": edge[0], "requests": 50, "rated": 40, "closed_late": 4, "open_past_target": 1}]
+    untrimmed, _ = hotspot_cells(rows, "late", 0.002)
+    trimmed, _ = hotspot_cells(rows, "late", 0.002, boundary)
+    assert trimmed and all(boundary.buffer(1e-9).contains(Polygon(s["polygon"])) for s in trimmed)
+    assert sum(Polygon(s["polygon"]).area for s in trimmed) < Polygon(untrimmed[0]["polygon"]).area
+
+
+def test_service_types_without_target_dates_say_so_instead_of_nan():
+    import pandas as pd
+    from views import ui
+    from views.neighborhoods import type_labels
+    # None arrives as NaN once the rows are in a DataFrame; both must read "No target date".
+    types = pd.DataFrame([{"name": "Pothole", "requests": 1212, "on_time": 0.447},
+                          {"name": "Bulk item pickup", "requests": 1025, "on_time": None}])
+    assert type_labels(types) == ["1,212 · 44.7% on time", "1,025 · No target date"]
+    assert ui.on_time_text(float("nan")) == "No target date" and ui.on_time_text(None) == "No target date"
+    assert ui.on_time_text(0.8) == "80.0% on time"

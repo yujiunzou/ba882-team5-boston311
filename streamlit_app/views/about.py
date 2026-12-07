@@ -63,7 +63,8 @@ def render(settings=None):
         with st.container(border=True):
             st.subheader("The data")
             st.write("Boston moved 311 from a legacy system to a new one during 2025–26. We combine both into "
-                     "one table, standardize service types and categories, and group neighborhoods consistently.")
+                     "one table and standardize service types and categories. Each request is placed in a neighborhood by "
+                     "its location, using the City's neighborhood boundaries.")
             st.markdown("**Main table:** `fct_service_requests` · **Refresh:** weekly")
         with st.container(border=True):
             st.subheader("The prediction model")

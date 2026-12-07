@@ -16,7 +16,7 @@ from views import ui
 SELECTED_KEY = "b311_neighborhood"
 
 # Fallback only: the neighborhood groups from dbt/seeds/neighborhood_map.csv ("Boston (unspecified)"
-# left out). The pickers load the live list from dim_neighborhood through neighborhood_names().
+# left out). The pickers load the live list (neighborhoods with a City boundary) through neighborhood_names().
 NEIGHBORHOODS = [
     "Allston / Brighton", "Back Bay / Bay Village", "Beacon Hill / West End", "Charlestown",
     "Chestnut Hill", "Dorchester", "Downtown / Financial District", "East Boston",
@@ -47,7 +47,7 @@ def _link(pages, key, label):
 
 
 def neighborhood_names(settings):
-    """Neighborhood list for the pickers: dim_neighborhood in live mode, demo names in demo mode.
+    """Neighborhood list for the pickers: the neighborhood_boundaries table in live mode, demo names in demo mode.
 
     Falls back to the seed list when there is no data source or the query fails, so the picker
     keeps working; the figures themselves show a warning in that case.

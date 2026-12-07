@@ -20,6 +20,7 @@ class Recording(DemoAnalytics):
         return {"requests": 874190, "on_time": 0.8431, "median_hours": 10.07, "open_now": 75097}
     def by_neighborhood(self, filters):
         st.session_state["neighborhood_queries"] = st.session_state.get("neighborhood_queries", 0) + 1
+        st.session_state.setdefault("neighborhood_filters", []).append(filters)
         return super().by_neighborhood(filters)
     def data_as_of(self):
         return {"loaded_at": datetime(2026, 11, 30, 17, 3, tzinfo=timezone.utc), "latest_opened": date(2026, 11, 29)}
@@ -51,7 +52,7 @@ def test_explore_demo_shows_labelled_figures_charts_and_tables():
     app = AppTest.from_string(DEMO).run()
     assert not app.exception
     assert ">1,200<" in _html(app) and "Demo figures, not live data" in _html(app)
-    assert len(app.dataframe) == 2  # category and department tables
+    assert len(app.table) == 2  # category and department tables
     assert len(_specs(app)) == 3  # monthly chart, highest and lowest neighborhood bars
     assert [h.value for h in app.subheader][:2] == ["Requests per month", "By service category"]
 
@@ -128,24 +129,146 @@ def test_neighborhood_bars_are_red_below_80_percent():
 
 def test_neighborhood_comparison_is_hidden_for_one_neighborhood():
     app = AppTest.from_string(LIVE).run()
-    assert app.session_state["neighborhood_queries"] == 1
     next(box for box in app.selectbox if box.label == "Neighborhood").select("Dorchester")
     next(button for button in app.button if button.label == "Apply filters").click().run()
     assert not app.exception
-    assert app.session_state["neighborhood_queries"] == 1  # no comparison query for one neighborhood
     assert any("Showing Dorchester only" in caption.value for caption in app.caption)
-    assert len(app.dataframe) == 2  # category and department tables remain
+    assert [m.value for m in app.markdown if m.value in ("**Highest**", "**Lowest**")] == []
+    # The map still compares every neighborhood: its query never carries the neighborhood filter.
+    assert all(f.neighborhood == "" for f in app.session_state["neighborhood_filters"])
+    assert len(app.table) == 2  # category and department tables remain
 
 
-def test_explore_map_follows_the_filters():
+def _deck(app):
+    import json
+    return json.loads(app.get("deck_gl_json_chart")[0].proto.json)
+
+
+def test_explore_map_colors_every_neighborhood_with_a_legend():
     app = AppTest.from_string(DEMO).run()
     assert not app.exception
-    assert len(app.get("deck_gl_json_chart")) == 1
-    assert "Proposed" not in _html(app).replace("b311-tag-proposed", "")
-    assert any("without a usable location are not shown" in c.value for c in app.caption)
+    assert [h.value for h in app.subheader if "compare" in h.value] == ["How do neighborhoods compare?"]
+    layers = _deck(app)["layers"]
+    assert len(layers) == 1 and layers[0]["@@type"] == "GeoJsonLayer"
+    assert len(layers[0]["data"]["features"]) == 17  # every neighborhood group with a City outline
+    assert "Below 70%" in _html(app) and "90% or more" in _html(app)  # legend
+    assert any("Hover a neighborhood" in c.value for c in app.caption)
 
 
-def test_map_dot_colors():
-    from views.maps import BLUE, GREY, RED, dot_color
-    assert dot_color(0.79, 50) == RED and dot_color(0.80, 50) == BLUE
-    assert dot_color(0.5, 9) == GREY and dot_color(None, 50) == GREY
+def test_explore_map_measure_switch_changes_the_colors():
+    app = AppTest.from_string(DEMO).run()
+    toggle = next(group for group in app.button_group if "Requests" in group.options)
+    fills = lambda: {f["properties"]["name"]: f["properties"]["fill"] for f in _deck(app)["layers"][0]["data"]["features"]}
+    on_time = fills()
+    toggle.set_value("requests").run()
+    assert not app.exception
+    assert fills() != on_time and "Darker = higher" in " ".join(c.value for c in app.caption)
+
+
+def test_explore_map_outlines_the_chosen_neighborhood():
+    app = AppTest.from_string(LIVE).run()
+    next(box for box in app.selectbox if box.label == "Neighborhood").select("Dorchester")
+    next(button for button in app.button if button.label == "Apply filters").click().run()
+    layers = _deck(app)["layers"]
+    assert len(layers) == 2 and [f["properties"]["name"] for f in layers[1]["data"]["features"]] == ["Dorchester"]
+    assert any("Dorchester is outlined" in c.value for c in app.caption)
+
+
+def test_boundaries_cover_every_seeded_group_except_chestnut_hill():
+    import csv
+    from pathlib import Path
+    from views.maps import boundaries
+    seed = Path(__file__).resolve().parents[2] / "dbt" / "seeds" / "neighborhood_map.csv"
+    shapes = {f["properties"]["neighborhood_group"] for f in boundaries()["features"]}
+    if seed.exists():  # the seed lives outside the app folder in the full repository
+        groups = {row["neighborhood_group"] for row in csv.DictReader(seed.open())}
+        assert groups - shapes == {"Chestnut Hill", "Boston (unspecified)"}
+    assert len(shapes) == 17 and "Chestnut Hill" not in shapes
+
+
+def test_on_time_colors_follow_the_80_percent_rule_and_need_enough_data():
+    from views.maps import NO_DATA, ON_TIME_BINS, area_colors
+    rows = [{"name": "A", "on_time": 0.79, "rated": 5000}, {"name": "B", "on_time": 0.80, "rated": 5000},
+            {"name": "C", "on_time": 0.95, "rated": 999}]
+    colors, legend = area_colors(rows, "on_time")
+    assert colors["A"] == ON_TIME_BINS[2][1] and colors["B"] == ON_TIME_BINS[3][1]  # 75-80% red, 80-85% blue
+    assert colors["C"] == NO_DATA[0] and legend[-1] == NO_DATA
+
+
+def test_count_colors_use_equal_groups_and_label_the_ranges():
+    from views.maps import SEQUENTIAL, area_colors
+    rows = [{"name": str(i), "requests": i * 100} for i in range(1, 11)]
+    colors, legend = area_colors(rows, "requests")
+    assert colors["1"] == SEQUENTIAL[0] and colors["10"] == SEQUENTIAL[-1]
+    assert len(legend) == 5 and legend[0][1].startswith("100 –") and legend[-1][1].endswith("1,000")
+
+
+LEGEND = """
+from views.maps import neighborhood_map
+rows = [{"name": "Dorchester", "open_past_target": 500}, {"name": "Roxbury", "open_past_target": 300},
+        {"name": "Chestnut Hill", "open_past_target": 0}]
+neighborhood_map(rows, "open_past_target")
+"""
+
+
+def test_legend_counts_only_neighborhoods_drawn_on_the_map():
+    app = AppTest.from_string(LEGEND).run()
+    assert not app.exception
+    assert "300 –" in _html(app) and ">0 –" not in _html(app)  # Chestnut Hill (no outline) is left out
+    assert any("No boundary available: Chestnut Hill" in c.value for c in app.caption)
+
+
+def test_tables_show_formatted_text_and_no_target_date():
+    from views.explore import table_frame
+    rows = [{"name": "Public Works Department (PWD)", "requests": 400893, "open_now": 20, "median_hours": 10.06,
+             "on_time": 0.8431},
+            {"name": "Bulk items", "requests": 1025, "open_now": None, "median_hours": None, "on_time": None}]
+    table = table_frame(rows, "Department", ["requests", "open_now", "median_hours", "on_time"])
+    assert list(table.columns) == ["Department", "Requests", "Open now", "Median hours", "Closed on time"]
+    assert table.iloc[0].tolist() == ["Public Works Department (PWD)", "400,893", "20", "10.1", "84.3%"]
+    assert table.iloc[1].tolist() == ["Bulk items", "1,025", "—", "—", "No target date"]
+
+
+PAGED = """
+import streamlit as st
+from services.analytics import Filters
+from views import explore
+rows = [{"name": f"Dept {i:02d}", "requests": 1000 - i, "open_now": i, "median_hours": 1.0, "on_time": 0.9}
+        for i in range(26)]
+explore._table(rows, "Department", ["requests", "open_now", "on_time"], "department",
+               st.session_state.get("filters_for_test", Filters()))
+"""
+
+
+def _shown(app):
+    return [row for row in app.table[0].value.iloc[:, 0]]
+
+
+def test_tables_show_ten_rows_at_a_time_and_page_through_all_of_them():
+    app = AppTest.from_string(PAGED).run()
+    assert not app.exception
+    assert _shown(app) == [f"Dept {i:02d}" for i in range(10)] and "1–10 of 26" in app.caption[0].value
+    previous, following = (next(b for b in app.button if b.label == label) for label in ("‹ Previous", "Next ›"))
+    assert previous.disabled and not following.disabled
+    following.click().run()
+    assert _shown(app) == [f"Dept {i:02d}" for i in range(10, 20)] and "11–20 of 26" in app.caption[0].value
+    next(b for b in app.button if b.label == "Next ›").click().run()
+    assert _shown(app) == [f"Dept {i:02d}" for i in range(20, 26)]  # last page: the remaining 6 rows
+    assert next(b for b in app.button if b.label == "Next ›").disabled
+
+
+def test_new_filters_start_again_at_the_first_page():
+    from services.analytics import Filters
+    app = AppTest.from_string(PAGED).run()
+    next(b for b in app.button if b.label == "Next ›").click().run()
+    assert "11–20 of 26" in app.caption[0].value
+    app.session_state["filters_for_test"] = Filters(category="Trees")
+    app.run()
+    assert "1–10 of 26" in app.caption[0].value
+
+
+def test_short_tables_have_no_page_controls():
+    from views.explore import page_bounds
+    app = AppTest.from_string(DEMO).run()
+    assert not [b for b in app.button if b.label in ("‹ Previous", "Next ›")]  # demo tables have under 10 rows
+    assert page_bounds(26, 5) == (2, 3, 20, 26) and page_bounds(0, 0) == (0, 1, 0, 0)

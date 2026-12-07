@@ -30,6 +30,7 @@ ui.header(pages)
 if settings.mode == "demo":
     st.caption("Demo · Fictional records and scores")
 else:
-    st.caption(f"Live · Development dataset {settings.dataset}")
+    label = "Production data" if settings.dataset == "boston311_analytics" else f"Development dataset {settings.dataset}"
+    st.caption(f"Live · {label}")
 navigation.run()
 ui.footer()

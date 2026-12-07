@@ -66,7 +66,7 @@ def test_options_read_the_dimension_tables():
     recorder = Recorder()
     options = BigQueryAnalytics(SETTINGS, runner=recorder).options()
     sql = " ".join(call.sql for call in recorder.calls)
-    for table in ("dim_neighborhood", "dim_service_type", "dim_department", "fct_service_requests"):
+    for table in ("neighborhood_boundaries", "dim_service_type", "dim_department", "fct_service_requests"):
         assert f"boston311_test_dev.{table}`" in sql
     assert options["first"] == date(2024, 1, 1)
 
@@ -128,9 +128,28 @@ def test_map_cells_group_located_requests_with_the_filters():
     assert "latitude BETWEEN 42.22 AND 42.41 AND longitude BETWEEN -71.20 AND -70.98" in call.sql
     assert "ROUND(latitude / @cell) * @cell" in call.sql and "GROUP BY lat, lon" in call.sql
     assert call.params["neighborhood"] == "Dorchester" and call.params["cell"] == 0.002
+    assert "AS closed_late" in call.sql and "AS open_past_target" in call.sql
     assert call.max_bytes == 1_000_000_000
 
 
 def test_demo_map_cells_have_every_field():
     rows = DemoAnalytics().map_cells()
-    assert rows and {"lat", "lon", "requests", "on_time", "rated", "unlocated"} <= set(rows[0])
+    assert rows and {"lat", "lon", "requests", "on_time", "rated", "closed_late", "open_past_target",
+                    "unlocated"} <= set(rows[0])
+
+
+def test_grouped_figures_include_open_past_target():
+    recorder = Recorder()
+    BigQueryAnalytics(SETTINGS, runner=recorder).by_neighborhood()
+    assert "AS open_past_target" in recorder.calls[-1].sql
+    assert all("open_past_target" in row for row in DemoAnalytics().by_neighborhood())
+
+
+def test_neighborhood_figures_use_the_location_based_column():
+    recorder = Recorder()
+    analytics = BigQueryAnalytics(SETTINGS, runner=recorder)
+    analytics.by_neighborhood()
+    analytics.kpis(Filters(neighborhood="Dorchester"))
+    by_hood, kpis = recorder.calls[-2].sql, recorder.calls[-1].sql
+    assert "SELECT neighborhood_geo AS name" in by_hood and "neighborhood_boundaries`" in by_hood
+    assert "neighborhood_geo = @neighborhood" in kpis and "neighborhood_group" not in kpis

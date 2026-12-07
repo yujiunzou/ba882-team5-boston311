@@ -28,9 +28,13 @@ OPEN_PAST_TARGET = ("COUNTIF(NOT is_closed AND is_status_current "
 # Boston's bounding box. Requests outside it or without coordinates are left off the maps (about 0.4%).
 LOCATED = "latitude BETWEEN 42.22 AND 42.41 AND longitude BETWEEN -71.20 AND -70.98"
 
+# Neighborhoods are assigned by request location (dbt: fct_service_requests.neighborhood_geo, a spatial
+# join to the City's boundaries). The 17 neighborhoods with a City boundary come from the
+# neighborhood_boundaries seed table. Legacy labels (neighborhood_group) follow ZIP codes, so they are
+# not used for neighborhood figures here.
 WHERE = """(@start_date IS NULL OR opened_date >= @start_date)
   AND (@end_date IS NULL OR opened_date <= @end_date)
-  AND (@neighborhood = '' OR neighborhood_group = @neighborhood)
+  AND (@neighborhood = '' OR neighborhood_geo = @neighborhood)
   AND (@category = '' OR service_category = @category)
   AND (@department = '' OR department_name = @department)
   AND (@system = '' OR source_system = @system)"""
@@ -89,7 +93,8 @@ class BigQueryAnalytics:
         limit_sql = f" LIMIT {int(limit)}" if limit else ""
         return self._rows(
             f"""SELECT {column} AS name, COUNT(*) AS requests, {ON_TIME} AS on_time, {RATED} AS rated,
-                       {MEDIAN_HOURS} AS median_hours, {OPEN_NOW} AS open_now
+                       {MEDIAN_HOURS} AS median_hours, {OPEN_NOW} AS open_now,
+                       {OPEN_PAST_TARGET} AS open_past_target
                 FROM {self.prefix}.fct_service_requests`
                 WHERE {WHERE} {extra}
                 GROUP BY name ORDER BY {order}{limit_sql}""",
@@ -101,8 +106,8 @@ class BigQueryAnalytics:
         bounds = self._rows(f"SELECT MIN(opened_date) AS first, MAX(opened_date) AS last "
                             f"FROM {self.prefix}.fct_service_requests`")[0]
         return {
-            "neighborhoods": names(f"SELECT neighborhood_group AS name FROM {self.prefix}.dim_neighborhood` "
-                                   "WHERE neighborhood_group NOT IN ('(unknown)', 'Boston (unspecified)') ORDER BY name"),
+            "neighborhoods": names(f"SELECT DISTINCT neighborhood_group AS name "
+                                   f"FROM {self.prefix}.neighborhood_boundaries` ORDER BY name"),
             "categories": names(f"SELECT DISTINCT service_category AS name FROM {self.prefix}.dim_service_type` "
                                 "ORDER BY name"),
             "departments": names(f"SELECT department_name AS name FROM {self.prefix}.dim_department` "
@@ -130,17 +135,20 @@ class BigQueryAnalytics:
     def map_cells(self, filters=Filters(), cell=0.002):
         """Requests grouped into squares about `cell` degrees of latitude tall (0.002 is roughly 220 m).
 
-        One row per square: its center, request count, on-time rate and rated count. Grouping in BigQuery
+        One row per square: its center, request count, on-time rate, rated count, closed late and open
+        past target. Grouping in BigQuery
         keeps the map to a few thousand dots at most. `unlocated` (the same on every row) counts the
         matching requests left off the map because they have no usable Boston location.
         """
         return self._rows(
             f"""WITH base AS (
-                  SELECT latitude, longitude, is_closed, has_target, is_overdue
+                  SELECT latitude, longitude, is_closed, has_target, is_overdue, is_status_current, target_close_at
                   FROM {self.prefix}.fct_service_requests` WHERE {WHERE})
                 SELECT ROUND(latitude / @cell) * @cell AS lat,
                        ROUND(longitude / (@cell * 1.35)) * (@cell * 1.35) AS lon,
                        COUNT(*) AS requests, {ON_TIME} AS on_time, {RATED} AS rated,
+                       COUNTIF(is_closed AND has_target AND is_overdue) AS closed_late,
+                       {OPEN_PAST_TARGET} AS open_past_target,
                        (SELECT COUNTIF(NOT COALESCE({LOCATED}, FALSE)) FROM base) AS unlocated
                 FROM base WHERE {LOCATED}
                 GROUP BY lat, lon""",
@@ -163,8 +171,8 @@ class BigQueryAnalytics:
         return self._grouped("department_name", filters)
 
     def by_neighborhood(self, filters=Filters()):
-        return self._grouped("neighborhood_group", filters,
-                             extra="AND neighborhood_group NOT IN ('(unknown)', 'Boston (unspecified)')",
+        return self._grouped("neighborhood_geo", filters,
+                             extra=f"AND neighborhood_geo IN (SELECT neighborhood_group FROM {self.prefix}.neighborhood_boundaries`)",
                              order="on_time DESC")
 
     def by_service_type(self, filters=Filters(), limit=5):
@@ -207,7 +215,8 @@ class DemoAnalytics:
 
     def _grouped(self, names):
         return [{"name": name, "requests": 400 - 60 * i, "on_time": 0.9 - 0.05 * i, "rated": 3000 - 200 * i,
-                 "median_hours": 8.0 + 4 * i, "open_now": 20 - 3 * i} for i, name in enumerate(names)]
+                 "median_hours": 8.0 + 4 * i, "open_now": 20 - 3 * i,
+                 "open_past_target": 12 - 2 * i} for i, name in enumerate(names)]
 
     def by_category(self, filters=Filters()):
         return self._grouped(self.options()["categories"])
@@ -227,10 +236,28 @@ class DemoAnalytics:
                 for month in range(1, 12)]
 
     def map_cells(self, filters=Filters(), cell=0.002):
-        # A small fictional grid around central Boston, so the maps render in demo mode.
-        return [{"lat": 42.33 + 0.01 * row, "lon": -71.08 + 0.012 * col, "requests": 40 + 15 * row + 9 * col,
-                 "on_time": 0.70 + 0.04 * ((row + col) % 5), "rated": 30, "unlocated": 4}
+        # A small fictional grid, centered on the chosen neighborhood (central Boston otherwise), so the
+        # maps render in demo mode. The numbers are invented; only the outline is real.
+        lat0, lon0 = _demo_center(filters.neighborhood)
+        return [{"lat": lat0 + cell * (row - 1.5), "lon": lon0 + cell * 1.35 * (col - 1.5),
+                 "requests": 40 + 15 * row + 9 * col,
+                 "on_time": 0.70 + 0.04 * ((row + col) % 5), "rated": 30,
+                 "closed_late": 9 - 2 * ((row + col) % 5), "open_past_target": (row * col) % 4, "unlocated": 4}
                 for row in range(4) for col in range(4)]
+
+
+def _demo_center(neighborhood):
+    """Rough center of a neighborhood's boundary for the demo grid; central Boston if there is none."""
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "views" / "boston_neighborhoods.geojson"
+    for feature in json.loads(path.read_text())["features"]:
+        if feature["properties"]["neighborhood_group"] == neighborhood:
+            geometry = feature["geometry"]
+            ring = geometry["coordinates"][0] if geometry["type"] == "Polygon" else max(
+                (polygon[0] for polygon in geometry["coordinates"]), key=len)
+            return sum(p[1] for p in ring) / len(ring), sum(p[0] for p in ring) / len(ring)
+    return 42.345, -71.06
 
 
 def analytics_for(settings):

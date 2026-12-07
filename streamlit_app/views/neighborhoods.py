@@ -2,8 +2,8 @@
 
 The selection is shared with Home through st.session_state["b311_neighborhood"]. Figures come from
 services/analytics.py: the same queries as Home and Explore, filtered to the chosen neighborhood,
-with the citywide values (already cached for Home) as comparison chips. The map stays a proposed
-placeholder by agreement. `pages` is an optional dict of st.Page objects passed in by app.py.
+with the citywide values (already cached for Home) as comparison chips. The hotspot map shows where
+inside the neighborhood requests close late or sit past their target. `pages` is an optional dict of st.Page objects passed in by app.py.
 """
 import altair as alt
 import pandas as pd
@@ -12,7 +12,7 @@ import streamlit as st
 from services.analytics import Filters, analytics_for
 from services.settings import ServiceError
 from views import ui
-from views.maps import request_map
+from views.maps import HOT_METRICS, hotspot_map
 from views.home import SELECTED_KEY, data_period, neighborhood_names, since_label
 
 NEXT_STEPS = [
@@ -27,7 +27,7 @@ def _remember_choice():
 
 
 def _percent(value):
-    return f"{value:.1%}" if value is not None else "—"
+    return f"{value:.1%}" if value is not None and not pd.isna(value) else "—"
 
 
 def _hours(value):
@@ -61,13 +61,18 @@ def _kpis(here, city, rank_chip):
             ui.kpi_card(label, value, chip=chip)
 
 
+def type_labels(types):
+    """Bar labels such as '6,233 · 99.8% on time', or '1,025 · No target date' when there is no rate."""
+    return [f"{_count(n)} · {ui.on_time_text(rate)}" for n, rate in zip(types["requests"], types["on_time"])]
+
+
 def _type_bars(rows):
     """Top service types: blue bars sized by request count, labelled with count and % on time."""
     types = pd.DataFrame(rows, columns=["name", "requests", "on_time"])
     if types.empty:
         st.info("No requests for this neighborhood.")
         return
-    types["label"] = [f"{_count(n)} · {_percent(rate)} on time" for n, rate in zip(types["requests"], types["on_time"])]
+    types["label"] = type_labels(types)
     order = list(types["name"])  # most requests first, as returned by the query
     base = alt.Chart(types).encode(y=alt.Y("name:N", sort=order, title=None, axis=alt.Axis(labelLimit=220)))
     bars = base.mark_bar(color=ui.BLUE, cornerRadiusEnd=3).encode(
@@ -156,13 +161,16 @@ def render(settings=None, pages=None):
             st.warning(str(exc))
 
     with st.container(border=True):
-        st.subheader(f"Requests across {choice}")
-        st.caption("Request locations, highlighting where requests ran late.")
+        st.subheader(f"Where in {choice} is service slow?")
+        st.caption("Each square is colored from blue (on time) to red (late). Choose what to show.")
         if settings is None:
             ui.tag("placeholder", "No data source connected")
         else:
+            metric = st.segmented_control("Hotspot measure", list(HOT_METRICS), format_func=HOT_METRICS.get,
+                                          default="late", required=True, key="hood_map_metric",
+                                          label_visibility="collapsed")
             try:
-                request_map(analytics_for(settings).map_cells(Filters(neighborhood=choice), cell=0.002), 220)
+                hotspot_map(analytics_for(settings).map_cells(Filters(neighborhood=choice), cell=0.002), choice, metric)
             except ServiceError as exc:
                 st.warning(str(exc))
 
