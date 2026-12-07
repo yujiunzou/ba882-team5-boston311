@@ -12,7 +12,7 @@ import streamlit as st
 from services.analytics import Filters, analytics_for
 from services.settings import ServiceError
 from views import ui
-from views.home import SELECTED_KEY, neighborhood_names
+from views.home import SELECTED_KEY, data_period, neighborhood_names, since_label
 
 NEXT_STEPS = [
     ("predictions", "Open requests at risk"),
@@ -108,7 +108,8 @@ def _figures(source, settings, choice):
     else:
         as_of = source.data_as_of()
         if as_of.get("loaded_at"):
-            st.caption(f"Since Jan 2024 · both 311 systems · latest data load {as_of['loaded_at']:%b %d, %Y}")
+            period_start, _ = data_period(settings)
+            st.caption(f"{since_label(period_start)} · both 311 systems · latest data load {as_of['loaded_at']:%b %d, %Y}")
     _kpis(source.kpis(filters), source.kpis(Filters()), volume_rank(source.by_neighborhood(Filters()), choice))
 
     left, right = st.columns(2, gap="large")

@@ -60,6 +60,32 @@ def neighborhood_names(settings):
         return NEIGHBORHOODS
 
 
+def data_period(settings):
+    """(first, last) request dates from the data source, or (None, None) when unavailable.
+
+    The one place the app's date labels come from, so they follow the data instead of being typed in.
+    options() is the same cached query the neighborhood pickers use.
+    """
+    if settings is None:
+        return None, None
+    try:
+        options = analytics_for(settings).options()
+    except ServiceError:
+        return None, None
+    return options.get("first"), options.get("last")
+
+
+def years_label(first, last):
+    """'2024–2026' (or '2024' for one year); empty when the dates are unknown."""
+    if not first or not last:
+        return ""
+    return str(first.year) if first.year == last.year else f"{first.year}–{last.year}"
+
+
+def since_label(first):
+    return f"Since {first:%b %Y}" if first else "All available data"
+
+
 def _citywide(settings):
     """Return (kpis, data_as_of, error) for the whole city; kpis is None when unavailable."""
     if settings is None:
@@ -139,8 +165,10 @@ def _glance(settings, kpis, pages):
 
 def render(settings=None, pages=None):
     ui.apply_styles()
+    period_start, period_end = data_period(settings)
+    years = years_label(period_start, period_end)
     ui.page_intro(
-        "City of Boston 311 data · 2024–2026",
+        f"City of Boston 311 data · {years}" if years else "City of Boston 311 data",
         "How is 311 working in your neighborhood?",
         "See how quickly the city responds to requests where you live, how that compares with "
         "Boston as a whole, and which open requests may run late.",
@@ -181,7 +209,7 @@ def render(settings=None, pages=None):
             elif settings.mode == "demo":
                 ui.tag("demo", "Demo figures, not live data")
             elif as_of and as_of.get("loaded_at"):
-                st.caption(f"Since Jan 2024 · latest data load {as_of['loaded_at']:%b %d, %Y} · "
+                st.caption(f"{since_label(period_start)} · latest data load {as_of['loaded_at']:%b %d, %Y} · "
                            f"newest request {as_of['latest_opened']:%b %d, %Y}")
 
     _glance(settings, kpis, pages)

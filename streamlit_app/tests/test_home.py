@@ -149,3 +149,21 @@ def test_glance_shows_demo_cards_in_demo_mode():
     app = AppTest.from_string(DEMO).run()
     assert not app.exception
     assert _cards(app).count("Highest on-time rate") == 2
+
+
+def test_date_labels_follow_the_data():
+    from datetime import date
+    from views.home import since_label, years_label
+    assert years_label(date(2025, 3, 1), date(2026, 11, 29)) == "2025–2026"
+    assert years_label(date(2026, 1, 1), date(2026, 11, 29)) == "2026"
+    assert years_label(None, None) == ""
+    assert since_label(date(2025, 3, 1)) == "Since Mar 2025"
+    assert since_label(None) == "All available data"
+
+
+def test_home_header_and_caption_use_the_data_period():
+    script = LIVE.replace('"first": date(2024, 1, 1)', '"first": date(2025, 3, 1)')
+    app = AppTest.from_string(script).run()
+    assert not app.exception
+    assert "City of Boston 311 data · 2025–2026" in _cards(app)
+    assert app.caption[0].value.startswith("Since Mar 2025 · latest data load")
