@@ -21,6 +21,9 @@ ON_TIME = ("SAFE_DIVIDE(COUNTIF(is_closed AND has_target AND is_overdue = FALSE)
 RATED = "COUNTIF(is_closed AND has_target AND is_overdue IS NOT NULL)"
 MEDIAN_HOURS = "APPROX_QUANTILES(IF(is_closed AND resolution_hours >= 0, resolution_hours, NULL), 100)[OFFSET(50)]"
 OPEN_NOW = "COUNTIF(NOT is_closed AND is_status_current)"
+# Open now and already past the target date (Boston time), the same rule Ask 311 uses for "overdue".
+OPEN_PAST_TARGET = ("COUNTIF(NOT is_closed AND is_status_current "
+                    "AND target_close_at < CURRENT_DATETIME('America/New_York'))")
 
 WHERE = """(@start_date IS NULL OR opened_date >= @start_date)
   AND (@end_date IS NULL OR opened_date <= @end_date)
@@ -116,7 +119,7 @@ class BigQueryAnalytics:
     def kpis(self, filters=Filters()):
         return self._rows(
             f"""SELECT COUNT(*) AS requests, {ON_TIME} AS on_time, {MEDIAN_HOURS} AS median_hours,
-                       {OPEN_NOW} AS open_now
+                       {OPEN_NOW} AS open_now, {OPEN_PAST_TARGET} AS open_past_target
                 FROM {self.prefix}.fct_service_requests` WHERE {WHERE}""",
             filters.params(),
         )[0]
@@ -169,7 +172,7 @@ class DemoAnalytics:
         return {"loaded_at": None, "latest_opened": date(2026, 11, 29)}  # demo data has no load time
 
     def kpis(self, filters=Filters()):
-        return {"requests": 1200, "on_time": 0.8, "median_hours": 12.0, "open_now": 60}
+        return {"requests": 1200, "on_time": 0.8, "median_hours": 12.0, "open_now": 60, "open_past_target": 25}
 
     def monthly(self, filters=Filters()):
         rows = []

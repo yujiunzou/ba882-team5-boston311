@@ -19,11 +19,6 @@ NEXT_STEPS = [
     ("ask", "Ask 311 a question"),
     ("explore", "See the citywide picture"),
 ]
-TYPE_COLUMNS = {
-    "name": st.column_config.TextColumn("Service type"),
-    "requests": st.column_config.NumberColumn("Requests", format="localized"),
-    "on_time": st.column_config.NumberColumn("Closed on time", format="percent"),
-}
 
 
 def _remember_choice():
@@ -38,16 +33,48 @@ def _hours(value):
     return f"{value:.1f}" if value is not None else "—"
 
 
-def _kpis(here, city):
+def _count(value):
+    return f"{value:,}" if value is not None else "—"
+
+
+def volume_rank(rows, choice):
+    """Chip for the Requests opened card: where the neighborhood ranks by number of requests."""
+    ordered = sorted(rows, key=lambda row: (-row["requests"], row["name"]))
+    names = [row["name"] for row in ordered]
+    if choice not in names:
+        return None
+    rank = names.index(choice) + 1
+    return "most of any neighborhood" if rank == 1 else f"#{rank} of {len(names)} neighborhoods by requests"
+
+
+def _kpis(here, city, rank_chip):
     cards = [
         ("Closed on time", _percent(here["on_time"]), f"city {_percent(city['on_time'])}"),
         ("Median hours to close", _hours(here["median_hours"]), f"city {_hours(city['median_hours'])}"),
-        ("Requests opened", f"{here['requests']:,}", None),
-        ("Open right now", f"{here['open_now']:,}", None),
+        ("Requests opened", _count(here["requests"]), rank_chip),
+        ("Open now · past target", f"{_count(here['open_now'])} · {_count(here.get('open_past_target'))}",
+         "current statuses only"),
     ]
     for column, (label, value, chip) in zip(st.columns(len(cards)), cards):
         with column:
             ui.kpi_card(label, value, chip=chip)
+
+
+def _type_bars(rows):
+    """Top service types: blue bars sized by request count, labelled with count and % on time."""
+    types = pd.DataFrame(rows, columns=["name", "requests", "on_time"])
+    if types.empty:
+        st.info("No requests for this neighborhood.")
+        return
+    types["label"] = [f"{_count(n)} · {_percent(rate)} on time" for n, rate in zip(types["requests"], types["on_time"])]
+    order = list(types["name"])  # most requests first, as returned by the query
+    base = alt.Chart(types).encode(y=alt.Y("name:N", sort=order, title=None, axis=alt.Axis(labelLimit=220)))
+    bars = base.mark_bar(color=ui.BLUE, cornerRadiusEnd=3).encode(
+        x=alt.X("requests:Q", title="Requests", scale=alt.Scale(domain=[0, float(types["requests"].max()) * 1.6])),
+        tooltip=[alt.Tooltip("name:N", title="Service type"), alt.Tooltip("label:N", title="Requests · on time")],
+    )
+    labels = base.mark_text(align="left", dx=4, color=ui.MUTED).encode(x="requests:Q", text="label:N")
+    st.altair_chart((bars + labels).properties(height=36 * len(types) + 30), width="stretch")
 
 
 def _trend(source, choice, filters):
@@ -82,15 +109,13 @@ def _figures(source, settings, choice):
         as_of = source.data_as_of()
         if as_of.get("loaded_at"):
             st.caption(f"Since Jan 2024 · both 311 systems · latest data load {as_of['loaded_at']:%b %d, %Y}")
-    _kpis(source.kpis(filters), source.kpis(Filters()))
+    _kpis(source.kpis(filters), source.kpis(Filters()), volume_rank(source.by_neighborhood(Filters()), choice))
 
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True):
         st.subheader(f"Most common requests in {choice}")
         st.caption("Top 5 service types, with % closed on time.")
-        types = pd.DataFrame(source.by_service_type(filters), columns=["name", "requests", "on_time"])
-        st.dataframe(types[["name", "requests", "on_time"]], hide_index=True, width="stretch",
-                     column_config=TYPE_COLUMNS)
+        _type_bars(source.by_service_type(filters))
     with right, st.container(border=True):
         st.subheader("On time each month vs. citywide")
         st.caption(f"{choice} compared with the citywide % closed on time.")

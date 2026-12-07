@@ -31,7 +31,7 @@ def test_demo_mode_never_uses_bigquery():
 
 def test_demo_returns_every_figure():
     demo = DemoAnalytics()
-    assert set(demo.kpis()) == {"requests", "on_time", "median_hours", "open_now"}
+    assert set(demo.kpis()) == {"requests", "on_time", "median_hours", "open_now", "open_past_target"}
     assert set(demo.data_as_of()) == {"loaded_at", "latest_opened"}
     assert {row["system"] for row in demo.monthly()} == {"legacy", "new"}
     for rows in (demo.by_category(), demo.by_department(), demo.by_neighborhood()):
@@ -59,6 +59,7 @@ def test_metric_definitions_match_phase_1():
     assert "COUNTIF(is_closed AND has_target AND is_overdue = FALSE)" in sql
     assert "IF(is_closed AND resolution_hours >= 0, resolution_hours, NULL)" in sql
     assert "COUNTIF(NOT is_closed AND is_status_current)" in sql
+    assert "target_close_at < CURRENT_DATETIME('America/New_York')" in sql  # open now, past target
 
 
 def test_options_read_the_dimension_tables():
