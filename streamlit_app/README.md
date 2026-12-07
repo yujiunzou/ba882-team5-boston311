@@ -10,7 +10,7 @@ Demo mode runs entirely locally. The request keys and scores are fictional and t
 
 ## Branch and contract review
 
-- Target `janice/genai-streamlit` at `5c962c24` contains the staging, intermediate and marts models. This app only adds `streamlit_app/`. The root Dockerfile and dependency file still belong to Airflow.
+- Target branch `main` contains the staging, intermediate and marts models. This app only adds `streamlit_app/`. The root Dockerfile and dependency file still belong to Airflow.
 - Read-only reference `janice/ml-final-integration` at `54840bc6` supplies the V1/V2 feature schemas and the prediction function. The API accepts an authenticated POST with `{"service_request_key":"new:<case_id>"}`. It returns a score, threshold, classification, feature set, model type, version, environment and timestamps. The API determines eligibility and returns 404 for missing features and 422 for ineligible requests.
 - The API resolves the registered version using the `model_version`, `training_run` and `dataset` tables. Development requires a configured candidate version with a successful run. Production uses an approved version with an active full-traffic deployment. The deployment DAG records registry metadata. The prediction function is deployed separately. The app accepts a development candidate (`environment=development`, `model_status=candidate`) or the production model (`environment=production`, `model_status=production`). Mixed or unknown pairs are rejected. It has no direct access to registry tables or artifacts.
 - Live reads use the development copy of `fct_service_requests`. `service_request_key`, `case_status`, `is_closed`, `is_status_current`, `opened_at`, `target_close_at`, and `_loaded_at` govern eligibility and freshness. The username-scoped dataset must already contain the mart. Keep the model endpoint's development feature dataset aligned with the mart.
@@ -18,10 +18,10 @@ Demo mode runs entirely locally. The request keys and scores are fictional and t
 
 ## Cloud Shell demo
 
-Clone the Streamlit branch and run the app locally in Cloud Shell.
+Clone the repository and run the app locally in Cloud Shell. Until PR #38 is merged, use `--branch bill/streamlit-app` instead of `main`.
 
 ```bash
-git clone --single-branch --branch janice/genai-streamlit https://github.com/yujiunzou/ba882-team5-boston311.git
+git clone --single-branch --branch main https://github.com/yujiunzou/ba882-team5-boston311.git
 cd ba882-team5-boston311/streamlit_app
 python3 -m venv .venv
 source .venv/bin/activate
@@ -37,7 +37,7 @@ Open Cloud Shell Web Preview on port 8080.
 ### Demo deployment
 
 1. Sign in at [share.streamlit.io](https://share.streamlit.io/) with a GitHub account that can deploy from this repository.
-2. Select **Create app** → **Deploy a public app from GitHub** (or the GitHub deployment option shown in your workspace). Enter repository `yujiunzou/ba882-team5-boston311`, branch `janice/genai-streamlit`, and main file path `streamlit_app/app.py`.
+2. Select **Create app** → **Deploy a public app from GitHub** (or the GitHub deployment option shown in your workspace). Enter repository `yujiunzou/ba882-team5-boston311`, branch `main`, and main file path `streamlit_app/app.py`. Community Cloud reads the theme from the repository-root `.streamlit/config.toml`, which matches `streamlit_app/.streamlit/config.toml`.
 3. Open **Advanced settings**, select **Python 3.12**, and leave **Secrets** empty for the default demo. Optionally set `OPS_MODE = "demo"` in Secrets. Keep GCP and OAuth credentials out of the demo deployment.
 4. Click **Deploy**. Community Cloud uses `streamlit_app/requirements.txt`, which takes precedence over the repository's Airflow dependencies. Try `demo:1001` on the risk page.
 
