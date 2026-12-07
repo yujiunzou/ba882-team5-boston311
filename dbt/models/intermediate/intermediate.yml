@@ -61,6 +61,7 @@ models:
       usable location keep the City's label. Built as a table so the join runs once per build.
     columns:
       - name: service_request_key
+        description: Same key as int_service_requests_unified; one row per request.
         data_tests:
           - unique
           - not_null
