@@ -33,7 +33,7 @@ def test_live_cloud_requires_all_settings(hosted, monkeypatch):
     st, loader = hosted
     st.secrets = {}
     monkeypatch.setenv("OPS_HOST", "community")
-    with pytest.raises(ServiceError, match="requires OIDC"):
+    with pytest.raises(ServiceError, match="requires an approved service identity"):
         community.configure_community_login()
     loader.from_service_account_info.assert_not_called()
 
