@@ -27,6 +27,18 @@ models:
               arguments:
                 to: ref('dim_neighborhood')
                 field: neighborhood_group
+      - name: neighborhood_geo
+        description: >
+          Neighborhood group by request location (City boundaries), or the City's label when there is no
+          usable location. Use this for maps and neighborhood comparisons; neighborhood_group keeps the label.
+        data_tests:
+          - not_null
+      - name: neighborhood_geo_source
+        description: "'location' or 'city label' (see int_request_neighborhood_geo)."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['location', 'city label']
       - name: source_system
         data_tests:
           - accepted_values:

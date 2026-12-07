@@ -67,3 +67,30 @@ seeds:
       - name: service_type_std
         data_tests:
           - not_null
+
+  - name: neighborhood_boundaries
+    description: >
+      City of Boston neighborhood boundaries ("Boston Neighborhood Boundaries", Analyze Boston, public domain),
+      one row per City neighborhood as WKT in longitude/latitude (WGS84), simplified to about 1 m.
+      neighborhood_group follows the neighborhood_map seed. Harbor Islands has no group and is left out;
+      Chestnut Hill has no City boundary of its own (the City includes it in Brighton).
+    config:
+      column_types:
+        city_neighborhood: string
+        neighborhood_group: string
+        boundary_wkt: string
+    columns:
+      - name: city_neighborhood
+        data_tests:
+          - unique
+          - not_null
+      - name: neighborhood_group
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('neighborhood_map')
+                field: neighborhood_group
+      - name: boundary_wkt
+        data_tests:
+          - not_null

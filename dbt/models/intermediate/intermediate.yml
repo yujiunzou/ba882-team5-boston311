@@ -53,3 +53,25 @@ models:
           Falls back to service_type when a type has no seed row.
         data_tests:
           - not_null
+
+  - name: int_request_neighborhood_geo
+    description: >
+      One row per service request with the neighborhood group whose City boundary contains the
+      request's location (spatial join against the neighborhood_boundaries seed). Requests without a
+      usable location keep the City's label. Built as a table so the join runs once per build.
+    columns:
+      - name: service_request_key
+        data_tests:
+          - unique
+          - not_null
+      - name: neighborhood_geo
+        description: Neighborhood group by location, or the City's label when there is no usable location.
+        data_tests:
+          - not_null
+      - name: neighborhood_geo_source
+        description: "'location' when assigned by the boundary containing the request, 'city label' otherwise."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['location', 'city label']
