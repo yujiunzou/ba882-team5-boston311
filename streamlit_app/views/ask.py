@@ -1,54 +1,171 @@
-"""Ask Boston 311 page: Round 3 layout around the team's existing AI assistant.
+"""Ask Boston 311 page: approved Round 3 Option B layout (context on the left, conversation on the right).
 
-The question box, query and Gemini answer come from views/assistant.py (Janice's view, made
-live by Rita) and run unchanged. This page adds the approved guidance around it.
+The assistant itself is Rita's: services.assistant.question_plan lets Gemini choose one approved read-only
+query, services.data.aggregate runs it, and Gemini summarizes the same evidence with the same task as
+views/assistant.py. This page only changes how the question, answer and evidence are laid out. Each answer
+is stored in the session, so redrawing the page never calls Gemini or BigQuery again.
 No neighborhood filter here by design.
 """
+from html import escape
+
+import altair as alt
+import pandas as pd
 import streamlit as st
 
-from views import assistant, ui
+from services.assistant import question_plan
+from services.data import GROUPS
+from services.prediction import is_stale
+from services.settings import ServiceError
+from views import ui
+from views.shared import services
 
 TRY_ONE = [
     "Which neighborhoods have the most overdue open requests?",
     "Which departments have the most open requests?",
     "Which service types are most overdue right now?",
 ]
+HISTORY = "ask_history"
+GROUP_LABEL = {"department": "Department", "neighborhood": "Neighborhood", "service_type": "Service type"}
+TASK = ("Answer the selected backlog breakdown using these counts. Mention ties and exclusions when present. "
+        "The rows contain only the top groups and open requests with fresh load timestamps.")
 
-HOW_IT_WORKS = [
-    "Gemini reads the question and picks one approved grouping (department, neighborhood or service type) "
-    "and one measure (open or overdue).",
-    "The app runs a fixed, read-only query on fct_service_requests with a size limit. Gemini never writes SQL.",
-    "Gemini summarizes only the rows shown in the table.",
-]
+
+def _answer(settings, llm, question):
+    """Run Rita's flow once and keep the result, so redrawing the page never calls Gemini again."""
+    try:
+        group, metric = question_plan(question, llm, settings.mode == "demo")
+        data, _, _ = services(settings)
+        rows = data.aggregate(group, metric)
+    except ServiceError as exc:
+        return {"question": question, "error": str(exc)}
+    evidence = [{key: row[key] for key in ("group_name", "open_requests", "overdue_open_requests")}
+                for row in rows if row["group_name"] is not None]
+    entry = {"question": question, "group": group, "metric": metric, "evidence": evidence,
+             "excluded": rows[0]["excluded_for_freshness"] if rows else 0,
+             "loaded": rows[0]["source_loaded_at"] if rows else None}
+    if not evidence:
+        entry["text"] = None
+    elif settings.provider == "off":
+        entry["text"], entry["source"] = None, "AI generation is disabled."
+    elif settings.mode == "demo":
+        top = evidence[0]
+        count = top["overdue_open_requests" if metric == "overdue" else "open_requests"]
+        entry["text"], entry["source"] = (f"The leading group in this demo table is {top['group_name']} with "
+                                          f"{count} {metric} requests."), "Answer · sample response (demo mode)"
+    else:
+        try:
+            entry["text"] = llm.generate(TASK, {"group": group, "metric": metric, "rows": evidence,
+                                                "excluded_for_freshness": entry["excluded"]})
+            entry["source"] = "Answer · written by Gemini from the data below"
+        except ServiceError as exc:
+            entry["text"], entry["warning"] = None, str(exc)
+    return entry
+
+
+def _bars(frame, label, measure):
+    chart = alt.Chart(frame).mark_bar(color=ui.RED if measure == "Overdue" else ui.BLUE, cornerRadiusEnd=3).encode(
+        x=alt.X(f"{measure}:Q", title=f"{measure} open requests" if measure == "Overdue" else "Open requests",
+                axis=alt.Axis(format="d", tickMinStep=1)),
+        y=alt.Y(f"{label}:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+    ).properties(height=32 * len(frame) + 40)
+    st.altair_chart(chart, width="stretch")
+
+
+def _show(entry, settings):
+    st.html(f'<div class="b311-ask">{escape(entry["question"])}</div>')
+    avatar, reply = st.columns([1, 14], gap="small")
+    with avatar:
+        st.html('<div class="b311-avatar">311</div>')
+    with reply:
+        if "error" in entry:
+            st.markdown(entry["error"])
+            st.caption("For past months and trends, try Explore.")
+            return
+        if not entry["evidence"]:
+            st.info("No fresh open requests were available for this query.")
+            return
+        if entry.get("text"):
+            st.caption(entry["source"])
+            st.markdown(entry["text"])
+        elif entry.get("warning"):
+            st.warning(entry["warning"])
+        label = GROUP_LABEL[entry["group"]]
+        measure = "Overdue" if entry["metric"] == "overdue" else "Open"
+        with st.container(border=True):
+            st.markdown("**The data behind this answer**")
+            st.caption(f"BigQuery · fct_service_requests · loaded {entry['loaded']}")
+            if entry["excluded"]:
+                st.warning(f"Excluded {entry['excluded']} open records with stale or missing load times.")
+            if is_stale(entry["loaded"], settings.freshness_hours):
+                st.warning("The latest load timestamp is stale or missing.")
+            frame = pd.DataFrame(entry["evidence"]).rename(columns={
+                "group_name": label, "open_requests": "Open", "overdue_open_requests": "Overdue"})
+            st.dataframe(frame, hide_index=True, width="stretch")
+            _bars(frame, label, measure)
+        with st.expander("How this was answered"):
+            st.markdown(f"Gemini read the question and chose: group by **{label.lower()}**, "
+                        f"measure **{entry['metric']}**.")
+            st.markdown("The app ran a fixed, read-only query (SELECT only, 1 GB limit). Gemini never writes SQL.")
+            st.markdown("Gemini summarized only the rows shown above.")
+            st.code(f"SELECT {GROUPS[entry['group']]}, COUNT(*) AS open_requests,\n"
+                    "       COUNTIF(target_close_at < now) AS overdue_open_requests\n"
+                    "FROM fct_service_requests\nWHERE is_status_current AND NOT is_closed\n"
+                    f"GROUP BY {GROUPS[entry['group']]}\nORDER BY "
+                    f"{'overdue_open_requests' if entry['metric'] == 'overdue' else 'open_requests'} DESC LIMIT 10",
+                    language="sql")
+
+
+CSS = """<style>
+.st-key-b311_try button { width: 100%; justify-content: flex-start; text-align: left; min-height: 44px;
+  border: 1px solid #9CC3E6 !important; background: #FFFFFF; border-radius: 12px; color: #0C2639; }
+.st-key-b311_try button p { text-align: left; }
+.st-key-b311_can { background: #F2F7FC; border-radius: 16px; padding: 16px; }
+.st-key-b311_side h1 { font-size: 2rem !important; }
+.st-key-b311_side .b311-purpose { font-size: 1rem; }
+.b311-label { font: 700 12px Montserrat, Arial, sans-serif; letter-spacing: 0.08em; text-transform: uppercase;
+  color: #58585B; margin-top: 8px; }
+.b311-avatar { width: 34px; height: 34px; border-radius: 999px; background: #091F2F; color: #FFFFFF;
+  display: flex; align-items: center; justify-content: center; font: 800 11px Montserrat, Arial, sans-serif; }
+.b311-ask { margin-left: auto; max-width: 80%; width: fit-content; background: #1871BD; color: #FFFFFF;
+  border-radius: 16px 16px 4px 16px; padding: 12px 16px; font-size: 17px; }
+</style>"""
 
 
 def render(settings):
     ui.apply_styles()
-    ui.page_intro(
-        "Ask Boston 311 · AI",
-        "Ask a question",
-        "Ask about today's open and overdue requests in plain language. The AI picks a safe, read-only "
-        "query, runs it on our data, and explains the result.",
-    )
-    if settings.mode == "demo":
-        ui.tag("demo", "Demo fixtures: answers use example data, not live results")
+    st.html(CSS)
+    _, _, llm = services(settings)
+    history = st.session_state.setdefault(HISTORY, [])
 
-    main, side = st.columns([2, 1], gap="large")
-    with side:
-        with st.container(border=True):
-            st.markdown("**Try one**")
-            for question in TRY_ONE:
-                st.caption(question)
-        with st.container(border=True):
-            st.markdown("**What it can answer**")
-            st.caption("Current open or overdue counts by department, neighborhood or service type.")
+    side, chat = st.columns([1, 2.4], gap="large")
+    with side, st.container(key="b311_side"):
+        ui.page_intro(
+            "Ask Boston 311 · AI",
+            "Ask a question",
+            "Ask about today's open and overdue requests in plain language. The AI picks a safe, read-only "
+            "query, runs it on our data, and explains the result.",
+        )
+        if settings.mode == "demo":
+            st.caption("Sample data: answers here use example records, not live 311 data.")
+        st.html('<div class="b311-label">Try one</div>')
+        with st.container(key="b311_try"):
+            for index, question in enumerate(TRY_ONE):
+                if st.button(question, key=f"try_{index}"):
+                    history.append(_answer(settings, llm, question))
+        with st.container(key="b311_can"):
+            st.markdown("**What it can answer**  \nCurrent open or overdue counts by department, neighborhood "
+                        "or service type.")
             st.markdown("**Not yet**")
             st.caption("Past trends, resolution times, single requests, forecasts, \"why\" questions.")
-    with main:
-        # Janice's view starts with st.title; show it as a section heading on this page.
-        st.html('<style>.st-key-b311_ask h1 { font-size: 1.6rem !important; }</style>')
-        with st.container(key="b311_ask"):
-            assistant.render(settings)
-        with st.expander("How this was answered"):
-            for number, step in enumerate(HOW_IT_WORKS, start=1):
-                st.markdown(f"{number}. {step}")
+    with chat:
+        question = None
+        conversation = st.container()
+        question = st.chat_input("Ask a question", max_chars=500)
+        if question:
+            with st.spinner("Looking up backlog evidence…"):
+                history.append(_answer(settings, llm, question))
+        with conversation:
+            if not history:
+                st.info("Ask a question below, or pick one from Try one.")
+            for entry in history:
+                _show(entry, settings)
