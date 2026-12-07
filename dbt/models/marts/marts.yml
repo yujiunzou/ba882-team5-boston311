@@ -2,11 +2,18 @@ version: 2
 
 models:
   - name: fct_service_requests
-    description: One row per 311 service request across the legacy and new systems.
+    description: >
+      One row per 311 service request across the legacy and new systems (int_service_requests_unified
+      plus the location-based neighborhood from int_request_neighborhood_geo). The main table for
+      dashboards, the AI assistant's queries and the ML feature models.
     columns:
       - name: service_request_key
+        description: Unique request ID across both systems, source_system + ':' + case_id.
         data_tests: [unique, not_null]
       - name: service_type_key
+        description: >
+          source_system + ':' + service_type ('(unknown)' when missing). The two systems use different
+          type names, so the system is part of the key. Joins to dim_service_type.
         data_tests:
           - not_null
           - relationships:
@@ -14,6 +21,9 @@ models:
                 to: ref('dim_service_type')
                 field: service_type_key
       - name: department_name
+        description: >
+          Readable department name. Legacy department codes are mapped through the department_map seed;
+          new-system names are already readable. '(unknown)' when the record has none. Joins to dim_department.
         data_tests:
           - not_null
           - relationships:
@@ -21,13 +31,40 @@ models:
                 to: ref('dim_department')
                 field: department_name
       - name: neighborhood_group
+        description: >
+          The City's own neighborhood label from the 311 record, mapped to a shared group through the
+          neighborhood_map seed (falling back to the raw label, or '(unknown)'). Legacy labels often follow
+          ZIP codes or old service districts rather than neighborhood boundaries: a December 2026 check found
+          about 6% of located legacy requests inside a different neighborhood's boundary, and 'Boston
+          (unspecified)' covers requests with no neighborhood. Use neighborhood_geo for geographic analysis.
+          Kept unchanged because the ML feature models and earlier reports use it.
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_neighborhood')
                 field: neighborhood_group
+      - name: neighborhood_geo
+        description: >
+          Neighborhood group by request location: the group whose City of Boston boundary
+          (neighborhood_boundaries seed) contains the request's latitude/longitude, from a spatial join in
+          int_request_neighborhood_geo. Requests without a usable location (no coordinates, or outside
+          Boston's bounding box) keep their City label (neighborhood_group); neighborhood_geo_source says which.
+          Use this for maps and neighborhood comparisons. Located requests take one of the 17 groups with a
+          City boundary; Chestnut Hill has no boundary of its own, so its requests count where they are located.
+        data_tests:
+          - not_null
+      - name: neighborhood_geo_source
+        description: >
+          How neighborhood_geo was set: 'location' when it comes from the City boundary that contains the
+          request, 'city label' when the request has no usable location and neighborhood_geo falls back to
+          neighborhood_group.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['location', 'city label']
       - name: source_system
+        description: "Which 311 system the request comes from: 'legacy' or 'new' (Boston moved to the new system during 2025-26)."
         data_tests:
           - accepted_values:
               arguments:
@@ -36,11 +73,44 @@ models:
         description: Standardized service type across legacy and new systems (see dim_service_type).
         data_tests:
           - not_null
+      - name: service_category
+        description: Shared category from the service_type_map seed; 'Unmapped' when a type has no seed row.
+      - name: opened_at
+        description: When the request was opened (Boston local time).
+      - name: opened_date
+        description: Date part of opened_at; used for date filters.
+      - name: target_close_at
+        description: >
+          The City's target date and time for closing the request (legacy sla_target_dt, new-system
+          target_close_date). NULL when the City set no target.
+      - name: is_closed
+        description: True when case_status is 'closed'.
+      - name: has_target
+        description: True when target_close_at is set. On-time rates use only requests with a target.
+      - name: is_overdue
+        description: >
+          Closed requests: closed_at > target_close_at. Open requests: now > target_close_at, only when
+          is_status_current. NULL when there is no target or the status is not current. "Closed on time"
+          means is_closed, has_target and is_overdue = FALSE.
+      - name: resolution_hours
+        description: Hours from opened_at to closed_at, closed requests only.
+      - name: is_status_current
+        description: >
+          False for legacy requests whose latest row comes from the 2024/2025 backfill files: their open
+          statuses are a snapshot that is not refreshed, so they are left out of "open now" counts.
+      - name: latitude
+        description: >
+          Request latitude in decimal degrees (WGS84) as published by the City; NULL when missing. Only
+          points inside Boston's bounding box (latitude 42.22 to 42.41, longitude -71.20 to -70.98) count as a
+          usable location for neighborhood_geo.
+      - name: longitude
+        description: Request longitude in decimal degrees (WGS84); see latitude.
 
   - name: dim_service_type
     description: One row per (source_system, service_type).
     columns:
       - name: service_type_key
+        description: source_system + ':' + service_type; the same key as fct_service_requests.service_type_key.
         data_tests:
           - unique
           - not_null
@@ -73,10 +143,14 @@ models:
     description: One row per readable department name; source_department_values lists the original values mapped to it.
     columns:
       - name: department_name
+        description: Readable department name (see fct_service_requests.department_name).
         data_tests: [unique, not_null]
 
   - name: dim_neighborhood
     description: One row per neighborhood_group; source_neighborhood_values lists the original values folded into it.
     columns:
       - name: neighborhood_group
+        description: >
+          City-label neighborhood group (see fct_service_requests.neighborhood_group). For neighborhoods by
+          request location, use fct_service_requests.neighborhood_geo and the neighborhood_boundaries seed.
         data_tests: [unique, not_null]

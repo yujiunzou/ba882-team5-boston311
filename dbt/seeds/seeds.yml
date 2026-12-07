@@ -13,10 +13,12 @@ seeds:
         notes: string
     columns:
       - name: department
+        description: Department code as written in legacy 311 records.
         data_tests:
           - unique
           - not_null
       - name: department_name
+        description: Readable department name used in fct_service_requests.department_name.
         data_tests:
           - not_null
 
@@ -31,10 +33,14 @@ seeds:
         notes: string
     columns:
       - name: neighborhood
+        description: Neighborhood label as written in either system's 311 records.
         data_tests:
           - unique
           - not_null
       - name: neighborhood_group
+        description: >
+          The shared group that label belongs to (for example Allston and Brighton both map to
+          'Allston / Brighton'). The same groups are used by neighborhood_boundaries.
         data_tests:
           - not_null
 
@@ -65,5 +71,38 @@ seeds:
         data_tests:
           - not_null
       - name: service_type_std
+        data_tests:
+          - not_null
+
+  - name: neighborhood_boundaries
+    description: >
+      City of Boston neighborhood boundaries ("Boston Neighborhood Boundaries", Analyze Boston, public domain),
+      one row per City neighborhood as WKT in longitude/latitude (WGS84), simplified to about 1 m.
+      neighborhood_group follows the neighborhood_map seed. Harbor Islands has no group and is left out;
+      Chestnut Hill has no City boundary of its own, so requests labelled Chestnut Hill are placed by
+      location (in the December 2026 data they all fall inside West Roxbury).
+    config:
+      column_types:
+        city_neighborhood: string
+        neighborhood_group: string
+        boundary_wkt: string
+    columns:
+      - name: city_neighborhood
+        description: Neighborhood name as published in the City's boundary file (for example 'Allston').
+        data_tests:
+          - unique
+          - not_null
+      - name: neighborhood_group
+        description: Our shared group for that City neighborhood, from the neighborhood_map seed.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('neighborhood_map')
+                field: neighborhood_group
+      - name: boundary_wkt
+        description: >
+          The neighborhood's boundary as WKT (POLYGON or MULTIPOLYGON) in longitude/latitude (WGS84),
+          read with ST_GEOGFROMTEXT in int_request_neighborhood_geo.
         data_tests:
           - not_null
