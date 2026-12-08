@@ -122,8 +122,8 @@ def extract_weekly_metrics(project, dataset):
 
     for name, column in [
         ("departments", "department_name"),
-        ("neighborhoods", "neighborhood_group"),
-        ("service_types", "service_type"),
+        ("neighborhoods", "neighborhood_geo"),
+        ("service_types", "service_type_std"),
     ]:
         query = f"""
         SELECT
