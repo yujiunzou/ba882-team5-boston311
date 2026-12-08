@@ -16,6 +16,7 @@ from cosmos import (
     RenderConfig,
 )
 from cosmos.constants import TestBehavior
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 
 DBT_PROJECT_PATH = Path("/usr/local/airflow/dbt")
 DBT_EXECUTABLE_PATH = Path("/usr/local/airflow/dbt_venv/bin/dbt")
@@ -51,3 +52,18 @@ dbt_dag = DbtDag(
     },
     tags=["boston311", "dbt", "transformation"],
 )
+
+
+# Trigger GenAI only after all dbt models and tests succeed.
+dbt_leaf_tasks = list(dbt_dag.leaves)
+
+trigger_genai_insights = TriggerDagRunOperator(
+    task_id="trigger_genai_insights",
+    trigger_dag_id="boston311_genai_insights",
+    trigger_rule="all_success",
+    wait_for_completion=False,
+    dag=dbt_dag,
+)
+
+for task in dbt_leaf_tasks:
+    task >> trigger_genai_insights
