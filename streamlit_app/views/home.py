@@ -5,7 +5,9 @@ page can read it. "Citywide at a glance" comes from services/analytics.py: live 
 live mode, labelled demo figures in demo mode, and "—" when no data source is available.
 `pages` is an optional dict of st.Page objects that app.py passes in once navigation is wired up.
 """
+from datetime import timedelta
 from html import escape
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 
@@ -30,6 +32,10 @@ NEIGHBORHOODS = [
 # over 11,000 except Chestnut Hill (27), so this keeps tiny samples out without hiding real ones.
 MIN_RATED = 1000
 TARGET = 0.80  # cards below this on-time rate get the red top edge used across the app
+# Weekly AI insights: flagged as outdated when the app has requests this many days newer than the
+# figures the insight was written from (the GenAI DAG runs right after each weekly dbt run).
+STALE_DAYS = 7
+BOSTON = ZoneInfo("America/New_York")
 
 # The design's entry cards, with its three line icons copied exactly (F-Home.dc.html, 34px navy strokes).
 ENTRY_CARDS = [
@@ -72,6 +78,14 @@ HOME_CSS = f"""<style>
   letter-spacing: 0.08em; text-transform: uppercase; color: {ui.INK} !important; }}
 .b311-entry-text {{ font-size: 17px; line-height: 1.5; color: {ui.INTRO}; margin: 0; }}
 .st-key-b311link_all {{ margin-left: auto; }}
+.st-key-b311cardtop_insights {{ border: 0; border-top: 4px solid {ui.NAVY}; padding: 22px; gap: 10px; }}
+.b311-insight-cols {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }}
+@media (max-width: 760px) {{ .b311-insight-cols {{ grid-template-columns: 1fr; gap: 16px; }} }}
+.b311-insight-cols ul {{ margin: 6px 0 0; padding-left: 20px; }}
+.b311-insight-cols li {{ font-size: 16px; line-height: 1.5; color: {ui.INK}; margin-bottom: 6px; }}
+.b311-insight-week {{ font: 700 13px Montserrat, Arial, sans-serif; letter-spacing: 0.08em; text-transform: uppercase;
+  color: {ui.BLUE}; margin-bottom: 14px; }}
+.b311-insight-old {{ color: {ui.RED_TEXT}; text-transform: none; letter-spacing: 0; font-weight: 600; }}
 </style>"""
 
 
@@ -214,6 +228,60 @@ def _glance_card(settings, period_start):
     return kpis
 
 
+def week_label(insight):
+    """'Week of Nov 23 – 29, 2026' from week_start and the exclusive week end."""
+    start, end = insight["week_start"], insight["week_end_exclusive"] - timedelta(days=1)
+    if start.month == end.month:
+        return f"Week of {start:%b} {start.day} – {end.day}, {end.year}"
+    return f"Week of {start:%b} {start.day} – {end:%b} {end.day}, {end.year}"
+
+
+def generated_label(moment):
+    """'Dec 7, 2026, 10:31 PM' in Boston time."""
+    local = moment.astimezone(BOSTON)
+    return f"{local:%b} {local.day}, {local.year}, {local.hour % 12 or 12}:{local:%M} {local:%p}"
+
+
+def insight_outdated(insight, latest_opened):
+    """True when the app has requests more than STALE_DAYS newer than the figures behind the insight."""
+    seen = insight.get("latest_source_date")
+    return bool(seen and latest_opened and (latest_opened - seen).days > STALE_DAYS)
+
+
+def _weekly_insights(settings, latest_opened):
+    """Newest row of genai_weekly_insights (written weekly by the GenAI DAG). Read-only; Gemini is not called."""
+    if settings is None:
+        return
+    with st.container(key="b311_insights_section", gap="small"):
+        ui.heading("Weekly AI insights")
+        try:
+            # getattr: data sources without the method (older fakes) count as "not available"
+            reader = getattr(analytics_for(settings), "latest_insight", None)
+            insight = reader() if reader else None
+        except ServiceError:
+            insight = None
+        if not insight or not (insight.get("key_findings") or insight.get("recommendations")):
+            ui.note("Weekly AI insights appear here after the weekly pipeline has run.")
+            return
+        old = insight_outdated(insight, latest_opened)
+        with ui.card("insights", top=True):
+            status = (' · <span class="b311-insight-old">from an earlier week; newer data has loaded since</span>'
+                      if old else "")
+            items = lambda rows: "".join(f"<li>{escape(str(row))}</li>" for row in rows or [])
+            st.html(f'<div class="b311-insight-week">{escape(week_label(insight))}{status}</div>'
+                    f'<div class="b311-insight-cols">'
+                    f'<div><div class="b311-kpi-label">Key findings</div><ul>{items(insight.get("key_findings"))}</ul></div>'
+                    f'<div><div class="b311-kpi-label">Recommendations</div><ul>{items(insight.get("recommendations"))}</ul></div>'
+                    f'</div>')
+            if settings.mode == "demo":
+                ui.tag("demo", "Demo insight, not live data")
+            else:
+                when = f"Generated {generated_label(insight['generated_at'])}" if insight.get("generated_at") else ""
+                st.caption(" · ".join(part for part in [
+                    "Written by Gemini from that week's 311 figures", when,
+                    "suggestions for review, not decisions"] if part))
+
+
 def _entry_cards(pages):
     """Three light-blue cards with the design's icons; the whole card links to its page."""
     for column, (key, title, text, icon) in zip(st.columns(len(ENTRY_CARDS), gap="medium"), ENTRY_CARDS):
@@ -256,4 +324,5 @@ def render(settings=None, pages=None):
             kpis = _glance_card(settings, period_start)
 
     _glance(settings, kpis, pages)
+    _weekly_insights(settings, period_end)
     _entry_cards(pages)

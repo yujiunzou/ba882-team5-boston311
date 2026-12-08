@@ -6,7 +6,7 @@ cached SQL. Metric definitions reproduce the Phase 1 report (Jan 2024 - Sep 2026
 numbers and never contacts BigQuery.
 """
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 
 import streamlit as st
 
@@ -38,6 +38,12 @@ WHERE = """(@start_date IS NULL OR opened_date >= @start_date)
   AND (@category = '' OR service_category = @category)
   AND (@department = '' OR department_name = @department)
   AND (@system = '' OR source_system = @system)"""
+
+
+# Weekly insights written by the boston311_genai_insights DAG (Airflow -> Gemini -> BigQuery).
+# The app only reads the newest row; it never calls Gemini for these.
+INSIGHT_COLUMNS = ("week_start, week_end_exclusive, latest_source_date, generated_at, model_name, "
+                   "key_findings, recommendations")
 
 
 @dataclass(frozen=True)
@@ -189,6 +195,13 @@ class BigQueryAnalytics:
         )
 
 
+    def latest_insight(self):
+        """Newest weekly GenAI insight, or None when the table has no rows yet."""
+        rows = self._rows(f"SELECT {INSIGHT_COLUMNS} FROM {self.prefix}.genai_weekly_insights` "
+                          "ORDER BY week_start DESC, generated_at DESC LIMIT 1")
+        return rows[0] if rows else None
+
+
 class DemoAnalytics:
     """Small fictional numbers so every page works without cloud access. Filters are ignored."""
 
@@ -201,6 +214,13 @@ class DemoAnalytics:
 
     def data_as_of(self):
         return {"loaded_at": None, "latest_opened": date(2026, 11, 29)}  # demo data has no load time
+
+    def latest_insight(self):
+        return {"week_start": date(2026, 11, 16), "week_end_exclusive": date(2026, 11, 23),
+                "latest_source_date": date(2026, 11, 29),
+                "generated_at": datetime(2026, 11, 30, 17, 30, tzinfo=timezone.utc), "model_name": "demo",
+                "key_findings": ["Demo finding: requests opened this week were close to the week before."],
+                "recommendations": ["Demo recommendation: review the oldest open requests first."]}
 
     def kpis(self, filters=Filters()):
         return {"requests": 1200, "on_time": 0.8, "median_hours": 12.0, "open_now": 60, "open_past_target": 25}
