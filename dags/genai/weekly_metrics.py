@@ -35,7 +35,7 @@ def extract_weekly_metrics(project, dataset):
     if latest is None:
         raise ValueError("No source data available")
 
-    week_end = latest - timedelta(days=latest.weekday())
+    week_end =     week_end = latest + timedelta(days=1) - timedelta(days=(latest + timedelta(days=1)).weekday())
     week_start = week_end - timedelta(days=7)
     previous_start = week_start - timedelta(days=7)
 
